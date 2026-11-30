@@ -1,8 +1,8 @@
 import type { ContentPack, Command as EngineCommand, GameSeat, GameState, Rng } from "@kot/engine";
-import { createGame, step } from "@kot/engine";
+import { createGame, eliminateMonster, step } from "@kot/engine";
 import type { Command, ErrorCode } from "@kot/protocol";
 import type { Room, SocketLike } from "./rooms.js";
-import { occupiedSeats } from "./rooms.js";
+import { clearSeat, occupiedSeats, passHostClockwise, seatIsConnected } from "./rooms.js";
 
 export interface ApplyContext {
   contentPack: ContentPack;
@@ -255,12 +255,66 @@ function applyGameCommand(
     return { ok: false, ...unchangedError(command) };
   }
 
+  commitGame(room, next);
+  return { ok: true, kickedSockets: [] };
+}
+
+/**
+ * A Yield clock event: re-check the Prompt is still the live one, then apply
+ * `stay` through the engine and the same versioned path.
+ */
+export function applyYieldTimeout(room: Room, promptId: string, context: ApplyContext): boolean {
+  const game = room.game;
+  if (game === null || game.phase !== "awaitingYield" || game.prompt?.id !== promptId) {
+    return false;
+  }
+
+  const next = step(
+    game,
+    { type: "answerPrompt", seat: game.prompt.seat, promptId, choice: "stay" },
+    context.contentPack,
+    context.rng,
+  );
+  if (next === game) {
+    return false;
+  }
+
+  commitGame(room, next);
+  room.version += 1;
+  return true;
+}
+
+/**
+ * An Abandon clock event: remove the Operator, free the Seat, eliminate its
+ * Monster, revoke the token, and pass Host clockwise (ADR-0011, ADR-0013).
+ * Returns false if the Operator reconnected or the Seat was already reused.
+ */
+export function applyAbandon(room: Room, seat: number, token: string): boolean {
+  const record = room.seats[seat];
+  if (record === undefined || record.token !== token || seatIsConnected(record)) {
+    return false;
+  }
+
+  if (room.game !== null) {
+    commitGame(room, eliminateMonster(room.game, seat));
+  }
+
+  room.revokedTokens.add(token);
+  clearSeat(room, seat);
+  if (room.hostSeat === seat) {
+    passHostClockwise(room);
+  }
+  room.version += 1;
+  return true;
+}
+
+/** Swaps in a Game, or turns a finished one into a lobby crown. */
+function commitGame(room: Room, next: GameState): void {
   if (next.phase === "ended" || next.result !== null) {
     settleCrown(room, next);
   } else {
     room.game = next;
   }
-  return { ok: true, kickedSockets: [] };
 }
 
 function translate(command: Command, seat: number): EngineCommand {

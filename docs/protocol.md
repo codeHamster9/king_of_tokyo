@@ -177,7 +177,7 @@ The handshake upgrades and then closes immediately with an application close cod
 | `4404` | `unknown_room` | no Room at that code, or it was destroyed |
 | `4409` | `room_full` | all four Seats are occupied |
 | `4410` | `game_in_progress` | a Game is running and the token is unknown |
-| `4403` | `token_revoked` | the Room revoked this token (kick) |
+| `4403` | `token_revoked` | the Room revoked this token (kick or Abandon) |
 
 A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 

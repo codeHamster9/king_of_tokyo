@@ -9,12 +9,21 @@ import {
   type ErrorCode,
   type Snapshot,
 } from "@kot/protocol";
-import { applyCommand } from "./commands.js";
-import { createDeadlinePolicy, DEFAULT_YIELD_SECONDS, type RoomPolicy } from "./policy.js";
+import { type ApplyContext, applyAbandon, applyCommand, applyYieldTimeout } from "./commands.js";
+import {
+  createDeadlinePolicy,
+  DEFAULT_ABANDON_SECONDS,
+  DEFAULT_EMPTY_ROOM_SECONDS,
+  DEFAULT_YIELD_SECONDS,
+  type PolicyEvent,
+  type RoomPolicy,
+  type Timers,
+} from "./policy.js";
 import {
   createRoom,
   firstFreeSeat,
   normalizeRoomCode,
+  occupiedSeats,
   type Room,
   roomIsConnected,
   type SocketLike,
@@ -29,8 +38,11 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export interface HubOptions {
   maxRooms?: number | undefined;
   yieldSeconds?: number | undefined;
+  abandonSeconds?: number | undefined;
+  emptyRoomSeconds?: number | undefined;
   contentPack?: ContentPack | undefined;
   now?: (() => number) | undefined;
+  timers?: Timers | undefined;
   tokenFactory?: (() => string) | undefined;
   codeFactory?: (() => string) | undefined;
   rngFactory?: (() => Rng) | undefined;
@@ -71,7 +83,16 @@ export class RoomHub {
     this.pack = options.contentPack ?? BASE_V1;
     this.policy =
       options.policy ??
-      createDeadlinePolicy({ yieldSeconds: options.yieldSeconds ?? DEFAULT_YIELD_SECONDS });
+      createDeadlinePolicy(
+        { onPolicyEvent: (room, event, now) => this.onPolicyEvent(room, event, now) },
+        {
+          yieldSeconds: options.yieldSeconds ?? DEFAULT_YIELD_SECONDS,
+          abandonSeconds: options.abandonSeconds ?? DEFAULT_ABANDON_SECONDS,
+          emptyRoomSeconds: options.emptyRoomSeconds ?? DEFAULT_EMPTY_ROOM_SECONDS,
+          timers: options.timers,
+          now: () => this.now(),
+        },
+      );
   }
 
   get contentPack(): ContentPack {
@@ -94,9 +115,13 @@ export class RoomHub {
         continue;
       }
       const token = (this.options.tokenFactory ?? generateToken)();
-      const room = createRoom(code, token, this.now());
+      const now = this.now();
+      const room = createRoom(code, token, now);
       this.rooms.set(code, room);
       this.rngs.set(room, (this.options.rngFactory ?? defaultRngFactory)());
+      // Zero connected Operators starts the empty-Room clock immediately; the
+      // creator's attach cancels it.
+      this.policy.emptied?.(room, now);
       return { room, token };
     }
 
@@ -145,15 +170,25 @@ export class RoomHub {
     if (record === undefined) {
       return { ok: false, reason: "unknown_room" };
     }
+    // An empty Room has no Host to inherit; the first Operator to fill it is.
+    const wasEmpty = occupiedSeats(room).length === 0;
     record.token = mintedToken;
     record.monsterId = null;
     record.ready = false;
+    if (wasEmpty) {
+      room.hostSeat = seat;
+    }
     return { ok: true, plan: { room, seat, token: mintedToken, minted: true } };
   }
 
   /** Called after the upgrade succeeds. Attach is itself a versioned event. */
   attach(plan: JoinPlan, socket: SocketLike): void {
     const { room, seat, token } = plan;
+    // The empty-Room timer may have destroyed the Room between join and upgrade.
+    if (this.rooms.get(room.code) !== room) {
+      closeSocket(socket, "unknown_room");
+      return;
+    }
     const record = room.seats[seat];
     if (record === undefined || record.token !== token) {
       closeSocket(socket, "unknown_room");
@@ -235,6 +270,52 @@ export class RoomHub {
       this.connections.delete(kicked);
       closeSocket(kicked, "token_revoked");
     }
+  }
+
+  /**
+   * The policy clock fired. Every accepted event goes through one state write,
+   * one `version++`, one reconcile, and one broadcast (docs/state.md).
+   */
+  private onPolicyEvent(room: Room, event: PolicyEvent, now: number): void {
+    if (this.rooms.get(room.code) !== room) {
+      return;
+    }
+
+    switch (event.type) {
+      case "yieldTimeout": {
+        const applied = applyYieldTimeout(room, event.promptId, this.contextFor(room));
+        this.policy.reconcile(room, now);
+        if (applied) {
+          this.broadcast(room, now);
+        }
+        return;
+      }
+      case "abandon": {
+        if (!applyAbandon(room, event.seat, event.token)) {
+          return;
+        }
+        this.policy.reconcile(room, now);
+        this.broadcast(room, now);
+        return;
+      }
+      case "emptyRoom": {
+        if (roomIsConnected(room)) {
+          return;
+        }
+        this.rooms.delete(room.code);
+        for (const [socket, connection] of this.connections) {
+          if (connection.room === room) {
+            this.connections.delete(socket);
+          }
+        }
+        this.policy.dispose?.(room);
+        return;
+      }
+    }
+  }
+
+  private contextFor(room: Room): ApplyContext {
+    return { contentPack: this.pack, rng: this.rngFor(room) };
   }
 
   snapshotFor(room: Room, seat: number, now = this.now()): Snapshot {

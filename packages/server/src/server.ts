@@ -5,7 +5,11 @@ import { PROTOCOL_VERSION } from "@kot/protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerHttpRoutes, registerSpa } from "./http.js";
 import { DEFAULT_MAX_ROOMS, type HubOptions, RoomHub } from "./hub.js";
-import { DEFAULT_YIELD_SECONDS } from "./policy.js";
+import {
+  DEFAULT_ABANDON_SECONDS,
+  DEFAULT_EMPTY_ROOM_SECONDS,
+  DEFAULT_YIELD_SECONDS,
+} from "./policy.js";
 import { registerWsRoutes } from "./ws.js";
 
 export interface ServerOptions extends HubOptions {
@@ -22,8 +26,13 @@ export async function createServer(options: ServerOptions = {}): Promise<Fastify
   const hub = new RoomHub({
     maxRooms: options.maxRooms ?? envInteger("MAX_ROOMS", DEFAULT_MAX_ROOMS),
     yieldSeconds: options.yieldSeconds ?? envInteger("YIELD_SECONDS", DEFAULT_YIELD_SECONDS),
+    abandonSeconds:
+      options.abandonSeconds ?? envInteger("ABANDON_SECONDS", DEFAULT_ABANDON_SECONDS),
+    emptyRoomSeconds:
+      options.emptyRoomSeconds ?? envInteger("EMPTY_ROOM_SECONDS", DEFAULT_EMPTY_ROOM_SECONDS),
     contentPack: options.contentPack ?? BASE_V1,
     now: options.now,
+    timers: options.timers,
     tokenFactory: options.tokenFactory,
     codeFactory: options.codeFactory,
     rngFactory: options.rngFactory,
