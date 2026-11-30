@@ -356,6 +356,9 @@ function assertRedacted(frames: readonly string[], tokens: readonly string[]): v
     }
     expect(Object.hasOwn(game, "deck")).toBe(false);
     expect(typeof game.deckCount).toBe("number");
+    expect(typeof game.diceCount).toBe("number");
+    expect(typeof game.throwsPerTurn).toBe("number");
+    expect(game.shopCosts).toHaveLength(3);
   }
 }
 
@@ -392,6 +395,10 @@ test("two browsers play a seeded Game to the crown, then rematch with claims kep
       const standings = player.page.getByRole("table", { name: "Standings" });
       await expect(standings).toBeVisible();
       await expect(standings.getByRole("row")).toHaveCount(3);
+      // Standings are in finishing order: Place 1 is the winner, not Seat 1.
+      const firstPlace = standings.locator("tbody tr").first();
+      await expect(firstPlace.locator("td").first()).toHaveText("1");
+      await expect(firstPlace).toContainText("Kraken");
     }
 
     // Back to lobby is a link; the Room has been in the lobby since the crown.

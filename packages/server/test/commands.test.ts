@@ -109,6 +109,26 @@ describe("applyCommand error mapping", () => {
     expect(room.game).toBe(game);
     expect(room.version).toBe(4);
   });
+
+  it("answers stale_version for a stale Command that would also be illegal", () => {
+    const game = gameWith({ phase: "buying" });
+    const room = playingRoom(game);
+    // Seat 1 is seated but it is Seat 0's turn: authorization would be
+    // not_your_turn, yet the stale version must win and mutate nothing.
+    const result = applyCommand(
+      room,
+      1,
+      { type: "endTurn", expectedVersion: room.version - 1 },
+      context(),
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("stale_version");
+    }
+    expect(room.game).toBe(game);
+    expect(room.version).toBe(4);
+  });
 });
 
 describe("lobby rules", () => {

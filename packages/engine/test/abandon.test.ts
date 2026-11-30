@@ -7,7 +7,7 @@ function prompted(game: GameState, seat: number): GameState {
   return {
     ...game,
     phase: "awaitingYield",
-    prompt: { id: "yield-test", seat, kind: "yield" },
+    prompt: { id: "yield-test", seat, kind: "yield", attack: 3, wounds: 2 },
   };
 }
 

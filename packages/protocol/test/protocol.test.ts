@@ -3,6 +3,7 @@ import {
   CLOSE_CODES,
   commandSchema,
   errorCodeSchema,
+  normalizeRoomCode,
   serverMessageSchema,
   snapshotSchema,
 } from "../src/index.js";
@@ -42,19 +43,32 @@ const snapshot = {
       },
     ],
     dice: ["1", "2", "3", "heart", "energy", "smash"] as const,
+    diceCount: 6,
     rollsUsed: 1,
+    throwsPerTurn: 3,
     prompt: {
       id: "yield-1-1",
       seat: 1,
       kind: "yield" as const,
       deadline: "2026-11-30T12:00:30.000Z",
+      attack: 3,
+      wounds: 2,
     },
     shop: ["card.heal", null, "card.tanks"],
+    shopCosts: [3, null, 4],
     deckCount: 19,
     discard: [],
   },
   you: { seat: 0, isHost: true, isYourTurn: true, canAnswerPrompt: false },
 };
+
+describe("room codes", () => {
+  it("normalizes Crockford input: case, I/L to 1, O to 0", () => {
+    expect(normalizeRoomCode(" abci0o ")).toBe("ABC100");
+    expect(normalizeRoomCode("ABCIL0")).toBe("ABC110");
+    expect(normalizeRoomCode("abc123")).toBe("ABC123");
+  });
+});
 
 describe("protocol command schema", () => {
   it("parses every documented Command with its expectedVersion", () => {
@@ -97,7 +111,7 @@ describe("protocol snapshot schema", () => {
     expect(snapshotSchema.safeParse(snapshot).success).toBe(true);
   });
 
-  it("requires exactly four Seats and three Shop slots", () => {
+  it("requires exactly four Seats and three Shop slots and costs", () => {
     const short = {
       ...snapshot,
       room: { ...snapshot.room, seats: snapshot.room.seats.slice(0, 3) },
@@ -106,6 +120,9 @@ describe("protocol snapshot schema", () => {
 
     const shop = { ...snapshot, game: snapshot.game && { ...snapshot.game, shop: [null] } };
     expect(snapshotSchema.safeParse(shop).success).toBe(false);
+
+    const costs = { ...snapshot, game: snapshot.game && { ...snapshot.game, shopCosts: [1, 2] } };
+    expect(snapshotSchema.safeParse(costs).success).toBe(false);
   });
 
   it("accepts a fourth throw and a null Game in the lobby", () => {

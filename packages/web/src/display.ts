@@ -2,9 +2,8 @@ import { BASE_V1 } from "@kot/content";
 import type { Face } from "@kot/protocol";
 
 /**
- * Display-only lookups into the `base-v1` Content pack. The engine owns the
- * rules; these helpers turn card effects into the two numbers the screen must
- * show: the effective Shop price and how many throws this Monster gets.
+ * Display-only lookups into the `base-v1` Content pack: names, labels, and art.
+ * Rules-derived numbers (Shop price, dice pool, throws) arrive in the Snapshot.
  */
 const monsters = new Map(BASE_V1.monsters.map((monster) => [monster.id, monster]));
 const cards = new Map(BASE_V1.cards.map((card) => [card.id, card]));
@@ -45,38 +44,8 @@ export function shopTypeLabel(card: CardDefinition): "Keep" | "Discard" {
   return card.kind === "keep" ? "Keep" : "Discard";
 }
 
-/** Alien Metabolism reduces every purchase by 1, floored at 0 (protocol.md). */
-export function effectiveCost(card: CardDefinition, keeps: readonly string[]): number {
-  const reduction = keeps.includes("card.alien-metabolism") ? 1 : 0;
-  return Math.max(0, card.cost - reduction);
-}
-
-/**
- * Three throws, plus Giant Brain. The effect text lives in the Content pack;
- * the client only reads it to label and disable the Reroll button. The server
- * remains the authority on whether a roll is legal.
- */
-export function throwsFor(keeps: readonly string[]): number {
-  let throws = 3;
-  for (const id of keeps) {
-    for (const effect of cardById(id)?.effects ?? []) {
-      if (effect.type === "rerolls") {
-        throws += effect.amount;
-      }
-    }
-  }
-  return throws;
-}
-
-/** The size of this Monster's dice pool: six, plus Extra Head, capped at eight. */
-export function diceFor(keeps: readonly string[]): number {
-  let dice = 6;
-  for (const id of keeps) {
-    for (const effect of cardById(id)?.effects ?? []) {
-      if (effect.type === "diceCount") {
-        dice += effect.amount;
-      }
-    }
-  }
-  return Math.min(8, dice);
+/** The public URL for a Monster's art; the `art` key is the lookup. */
+export function monsterArtUrl(monsterId: string | null): string | null {
+  const art = monsterById(monsterId)?.art;
+  return art === undefined ? null : `/${art}.svg`;
 }

@@ -1,4 +1,11 @@
-import type { CloseReason, Command, ErrorMessage, Snapshot } from "@kot/protocol";
+import {
+  type CloseReason,
+  type Command,
+  closeReasonForCode,
+  type ErrorMessage,
+  normalizeRoomCode,
+  type Snapshot,
+} from "@kot/protocol";
 
 /** A Command minus `expectedVersion`, which the store stamps on send. */
 type WithoutVersion<T> = T extends { readonly expectedVersion: number }
@@ -52,13 +59,6 @@ const INITIAL: StoreState = {
   closeReason: null,
 };
 
-const FATAL_CLOSES: Record<number, CloseReason> = {
-  4403: "token_revoked",
-  4404: "unknown_room",
-  4409: "room_full",
-  4410: "game_in_progress",
-};
-
 /**
  * One external store per tab. A message replaces the Snapshot wholesale when
  * its version is greater; a duplicate or out-of-order message is ignored. The
@@ -101,8 +101,7 @@ export function createRoomStore(connector: Connector): RoomStore {
       patch({ pending: false });
     },
     onClose: (code) => {
-      const closeReason = FATAL_CLOSES[code] ?? null;
-      patch({ connection: "closed", pending: false, closeReason });
+      patch({ connection: "closed", pending: false, closeReason: closeReasonForCode(code) });
     },
   };
 
@@ -120,7 +119,7 @@ export function createRoomStore(connector: Connector): RoomStore {
       };
     },
     connect: (code) => {
-      const normalized = code.toUpperCase();
+      const normalized = normalizeRoomCode(code);
       if (activeCode === normalized && connection !== null) {
         return;
       }

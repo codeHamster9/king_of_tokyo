@@ -69,6 +69,7 @@ export function createGame(seats: readonly GameSeat[], pack: ContentPack, rng: R
     deck: shop.deck,
     discard: [],
     result: null,
+    eliminations: [],
   };
 }
 
@@ -87,9 +88,12 @@ export function step(game: GameState, command: Command, pack: ContentPack, rng: 
       return buy(game, command, pack);
     case "sweep":
       return sweep(game, command);
-    default:
-      // A malformed runtime Command is illegal and changes nothing.
+    default: {
+      // Exhaustiveness: if the union gains a member, this stops compiling. A
+      // malformed runtime Command is illegal and changes nothing.
+      command satisfies never;
       return game;
+    }
   }
 }
 
@@ -196,8 +200,8 @@ function buy(
     return game;
   }
 
-  const cost = Math.max(0, definition.cost + passiveAmount(game, buyer.seat, pack, "costDelta"));
-  if (buyer.energy < cost) {
+  const cost = effectiveCardCost(game, buyer.seat, cardId, pack);
+  if (cost === null || buyer.energy < cost) {
     return game;
   }
 
@@ -281,6 +285,14 @@ function endTurn(
   return advanceTurn(game);
 }
 
+/** Appends a Seat to the elimination order once; standings reverse it. */
+function recordElimination(game: GameState, seat: number): GameState {
+  if (game.eliminations.includes(seat)) {
+    return game;
+  }
+  return { ...game, eliminations: [...game.eliminations, seat] };
+}
+
 /**
  * Eliminates a Monster outside the dice (policy Abandon). The outcome is the
  * same as reaching 0 Life Points: out of the Game, keeps discarded, Tokyo
@@ -299,6 +311,7 @@ export function eliminateMonster(game: GameState, seat: number): GameState {
     eliminated: true,
     place: "outside" as const,
   }));
+  next = recordElimination(next, seat);
   next = discardKeeps(next, seat);
 
   if (next.prompt?.seat === seat) {
@@ -414,7 +427,7 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
       monster.place === "outside" ? Math.min(monster.maxLife, monster.life + hearts) : monster.life,
   }));
 
-  const wounded: number[] = [];
+  const wounded: { seat: number; lost: number }[] = [];
   const tokyoOccupied = next.monsters.some(
     (monster) => !monster.eliminated && (monster.place === "city" || monster.place === "bay"),
   );
@@ -431,7 +444,7 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
       const wound = damageMonster(next, target.seat, smash, pack);
       next = wound.game;
       if (wound.wounded && !monsterAt(next, target.seat).eliminated) {
-        wounded.push(target.seat);
+        wounded.push({ seat: target.seat, lost: wound.lost });
       }
     }
   }
@@ -446,13 +459,16 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
     (monster) =>
       !monster.eliminated &&
       (monster.place === "city" || monster.place === "bay") &&
-      wounded.includes(monster.seat),
+      wounded.some((wound) => wound.seat === monster.seat),
   );
   if (defender !== undefined) {
+    const wounds = wounded.find((wound) => wound.seat === defender.seat)?.lost ?? 0;
     const prompt: YieldPrompt = {
       id: `yield-${next.turn.number}-${defender.seat}`,
       seat: defender.seat,
       kind: "yield",
+      attack: smash,
+      wounds,
     };
     return { ...next, phase: "awaitingYield", prompt };
   }
@@ -467,6 +483,8 @@ interface DamageResult {
   readonly game: GameState;
   /** True only when at least one Life Point was actually lost. */
   readonly wounded: boolean;
+  /** Life Points the defender actually lost, after reduction and the floor. */
+  readonly lost: number;
 }
 
 /**
@@ -481,23 +499,25 @@ function damageMonster(
 ): DamageResult {
   const monster = monsterAt(game, seat);
   if (monster.eliminated) {
-    return { game, wounded: false };
+    return { game, wounded: false, lost: 0 };
   }
   const reduction = passiveAmount(game, seat, pack, "damageReduction");
   const dealt = Math.max(0, amount - reduction);
   if (dealt === 0) {
-    return { game, wounded: false };
+    return { game, wounded: false, lost: 0 };
   }
   const life = Math.max(0, monster.life - dealt);
+  const lost = monster.life - life;
   let next = updateMonster(game, seat, (current) =>
     life > 0
       ? { ...current, life }
       : { ...current, life: 0, eliminated: true, place: "outside" as const },
   );
   if (life === 0) {
+    next = recordElimination(next, seat);
     next = discardKeeps(next, seat);
   }
-  return { game: next, wounded: true };
+  return { game: next, wounded: true, lost };
 }
 
 /** Resolves a card's typed effects once, in printed order. */
@@ -580,12 +600,12 @@ function applyCardEffects(
 }
 
 /** The number of dice this Monster throws: six, plus Extra Head, capped at eight. */
-function diceCount(game: GameState, seat: number, pack: ContentPack): number {
+export function diceCount(game: GameState, seat: number, pack: ContentPack): number {
   return Math.min(MAX_DICE, BASE_DICE + passiveAmount(game, seat, pack, "diceCount"));
 }
 
 /** Three throws, plus Giant Brain. */
-function throwsPerTurn(game: GameState, seat: number, pack: ContentPack): number {
+export function throwsPerTurn(game: GameState, seat: number, pack: ContentPack): number {
   return THROWS_PER_TURN + passiveAmount(game, seat, pack, "rerolls");
 }
 
@@ -715,20 +735,37 @@ function crown(game: GameState, winnerSeat: number | null): GameState {
     ...game,
     phase: "ended",
     prompt: null,
-    result: { winnerSeat, standings: standings(game) },
+    result: { winnerSeat, standings: standings(game, winnerSeat) },
   };
 }
 
-function standings(game: GameState): Standing[] {
-  return [...game.monsters]
-    .sort((left, right) => left.seat - right.seat)
-    .map((monster) => ({
-      seat: monster.seat,
-      monsterId: monster.monsterId,
-      vp: monster.vp,
-      life: monster.life,
-      eliminated: monster.eliminated,
-    }));
+/**
+ * Finishing order: the winner, then surviving non-winners by Victory Points
+ * (ties by Seat), then eliminated Monsters with the last eliminated first.
+ */
+function standings(game: GameState, winner: number | null): Standing[] {
+  const eliminatedOrder = new Map(game.eliminations.map((seat, index) => [seat, index] as const));
+  const rank = (seat: number): number => eliminatedOrder.get(seat) ?? -1;
+
+  const ordered = [...game.monsters].sort((left, right) => {
+    if (left.seat === winner) return -1;
+    if (right.seat === winner) return 1;
+    if (left.eliminated !== right.eliminated) {
+      return left.eliminated ? 1 : -1;
+    }
+    if (left.eliminated) {
+      return rank(right.seat) - rank(left.seat);
+    }
+    return right.vp - left.vp || left.seat - right.seat;
+  });
+
+  return ordered.map((monster) => ({
+    seat: monster.seat,
+    monsterId: monster.monsterId,
+    vp: monster.vp,
+    life: monster.life,
+    eliminated: monster.eliminated,
+  }));
 }
 
 function updateMonster(

@@ -73,7 +73,42 @@ describe("Smash is one Attack", () => {
     game = commit(game);
     expect(monster(game, 1).life).toBe(7);
     expect(game.phase).toBe("awaitingYield");
-    expect(game.prompt).toEqual({ id: expect.any(String), seat: 1, kind: "yield" });
+    expect(game.prompt).toEqual({
+      id: expect.any(String),
+      seat: 1,
+      kind: "yield",
+      attack: 3,
+      wounds: 3,
+    });
+  });
+
+  it("reports the Attack and the Life actually lost, after Armor Plating", () => {
+    const packWithArmor = {
+      ...pack,
+      cards: [
+        ...pack.cards,
+        {
+          id: "fixture.armor-plating",
+          cost: 1,
+          kind: "keep" as const,
+          effects: [{ type: "damageReduction" as const, amount: 1 }],
+        },
+      ],
+    };
+    let game = withMonster(newGame(3), 1, {
+      place: "city",
+      keeps: ["fixture.armor-plating"],
+    });
+    game = step(
+      game,
+      { type: "roll", seat: game.turn.seat, reroll: [] },
+      packWithArmor,
+      scriptedRng(...six("smash", "smash", "smash", "1", "1", "1")),
+    );
+    game = step(game, { type: "commitRoll", seat: game.turn.seat }, packWithArmor, scriptedRng());
+
+    expect(monster(game, 1).life).toBe(8);
+    expect(game.prompt).toMatchObject({ seat: 1, attack: 3, wounds: 2 });
   });
 
   it("does not prompt when the defender is eliminated", () => {

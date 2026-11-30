@@ -7,6 +7,7 @@ import {
   closeDetails,
   commandSchema,
   type ErrorCode,
+  normalizeRoomCode,
   type Snapshot,
 } from "@kot/protocol";
 import { type ApplyContext, applyAbandon, applyCommand, applyYieldTimeout } from "./commands.js";
@@ -22,7 +23,6 @@ import {
 import {
   createRoom,
   firstFreeSeat,
-  normalizeRoomCode,
   occupiedSeats,
   type Room,
   roomIsConnected,
@@ -321,7 +321,7 @@ export class RoomHub {
   snapshotFor(room: Room, seat: number, now = this.now()): Snapshot {
     return buildSnapshot(room, seat, now, {
       contentPack: this.pack.id,
-      yieldSeconds: this.options.yieldSeconds ?? DEFAULT_YIELD_SECONDS,
+      pack: this.pack,
     });
   }
 

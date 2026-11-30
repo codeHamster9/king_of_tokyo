@@ -32,17 +32,19 @@ export function applyCommand(
   command: Command,
   context: ApplyContext,
 ): ApplyResult {
-  const denial = authorize(room, seat, command, context.contentPack);
-  if (denial !== null) {
-    return denial;
-  }
-
+  // Check the version first: a stale Command is answered as stale even when it
+  // would also be illegal, with the current Snapshot and no mutation.
   if (command.expectedVersion !== room.version) {
     return {
       ok: false,
       code: "stale_version",
       message: `expected version ${command.expectedVersion}, Room is at ${room.version}`,
     };
+  }
+
+  const denial = authorize(room, seat, command, context.contentPack);
+  if (denial !== null) {
+    return denial;
   }
 
   const kickedSockets = ROOM_COMMANDS.has(command.type)

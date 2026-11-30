@@ -43,7 +43,7 @@ interface Snapshot {
 }
 
 interface RoomView {
-  code: string;                  // 6-char Crockford base32
+  code: string;                  // 6-char Crockford base32; I/L read as 1, O as 0
   phase: "lobby" | "playing";
   hostSeat: number;
   gameNumber: number;            // 0 before the first Game
@@ -75,10 +75,13 @@ interface GameView {
   firstSeat: number;
   turn: { seat: number; number: number };
   monsters: MonsterView[];       // by seat, clockwise; eliminated Monsters stay
-  dice: Face[];                  // empty before the first roll, then 6 + Extra Head dice
+  dice: Face[];                  // empty before the first roll, then one per die
+  diceCount: number;             // acting Seat's pool: 6 + Extra Head, capped at 8
   rollsUsed: 0 | 1 | 2 | 3 | 4;  // Giant Brain grants a fourth throw
+  throwsPerTurn: number;         // acting Seat's maximum: 3 + Giant Brain
   prompt: PromptView | null;     // v1 has at most one, for Yield
   shop: (string | null)[];       // three card ids; null when the deck is empty
+  shopCosts: (number | null)[];  // effective cost per slot for the acting Seat; null when sold out
   deckCount: number;             // never the deck order
   discard: string[];             // card ids, public and in discard order
 }
@@ -99,7 +102,9 @@ interface PromptView {
   id: string;
   seat: number;                  // the Operator who must answer
   kind: "yield";
-  deadline: string;              // ISO 8601, 30 seconds after issue
+  deadline: string;              // ISO 8601, the server's absolute deadline
+  attack: number;                // raw Smash/Attack size that caused the Wound
+  wounds: number;                // Life the defender actually lost
 }
 
 interface YouView {
@@ -152,11 +157,14 @@ A purchase that eliminates the buyer ends their turn; a purchase or Attack that 
 ## Redaction
 
 - Deck order never leaves the server; only `deckCount`.
-- Shop, discard, Keep cards, every Monster stat, and the pending prompt are public.
+- Shop, effective Shop costs, discard, Keep cards, every Monster stat, and the pending prompt are public.
+- Dice pool, throws per Turn, and Shop costs are derived by the server for the acting Seat; the browser never recomputes them.
 - Tokens never appear in a Snapshot.
 - `you` is the only per-Operator block; everything else is identical for every recipient.
 
 ## Room creation
+
+Codes are Crockford base32: case-insensitive, and `I`/`L` normalize to `1` and `O` to `0` on every join path (`normalizeRoomCode` in `@kot/protocol`).
 
 `POST /rooms` creates a Room, sets the Room-scoped token cookie, and returns `201 { "code": "ABC123" }`. The creator is Host and occupies the first free Seat. Creation is HTTP, not a Command: no `expectedVersion`, no Snapshot.
 

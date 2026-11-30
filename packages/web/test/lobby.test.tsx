@@ -29,6 +29,13 @@ describe("Lobby", () => {
     expect(within(seats[2] as HTMLElement).getByText("Empty")).toBeTruthy();
   });
 
+  it("renders a Monster's art and keeps its name as text", () => {
+    renderLobby();
+    const art = screen.getByRole("article", { name: /Seat 1: Alienoid/ }).querySelector("img");
+    expect(art?.getAttribute("src")).toBe("/monsters/alienoid.svg");
+    expect(art?.getAttribute("alt")).toBe("");
+  });
+
   it("claims a Monster and disables a pick held by another Seat", () => {
     const snapshot = makeSnapshot({
       room: {

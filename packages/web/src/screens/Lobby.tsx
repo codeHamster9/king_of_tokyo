@@ -1,7 +1,7 @@
 import { BASE_V1 } from "@kot/content";
 import type { RoomSeat, RoomView, Snapshot } from "@kot/protocol";
 import { useState } from "react";
-import { monsterById } from "../display";
+import { monsterArtUrl, monsterById } from "../display";
 import { Link } from "../navigation";
 import type { CommandBody } from "../store";
 
@@ -118,7 +118,7 @@ function SeatCard({ seat, seats, hostSeat, isYou, canKick, disabled, onCommand }
         <p className="monster-name empty">Empty</p>
       ) : (
         <p className="monster-name">
-          <span className="monster-art" data-art={monster.art} aria-hidden="true" />
+          <img className="monster-art" src={monsterArtUrl(seat.monsterId) ?? ""} alt="" />
           {monster.name}
         </p>
       )}
