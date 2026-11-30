@@ -1,0 +1,23 @@
+{
+  "name": "@kot/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc -b tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.7",
+    "@kot/content": "workspace:*",
+    "@kot/engine": "workspace:*",
+    "@kot/protocol": "workspace:*",
+    "fastify": "^5.12.8"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

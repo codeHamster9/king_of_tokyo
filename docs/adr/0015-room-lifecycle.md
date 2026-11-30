@@ -1,0 +1,3 @@
+# Room lifecycle: six-character code, four Seats, memory only
+
+A Room lives at `/r/<CODE>`, a case-insensitive 6-character Crockford base32 code. It holds at most four Operators; there are no spectators, and a fifth join is rejected. Joining is allowed in the lobby and between Games, never while a Game runs. At the crown the Room returns to the lobby with the same Operators, Monster claims kept, Ready cleared, first Seat re-randomized, and the Host unchanged (or already passed on Abandon). A Room with zero connected Operators expires after 10 minutes and takes any Game with it. Rooms are process memory only: a restart destroys them and clients see the Room as gone. Rematch is a new Game in the same Room.

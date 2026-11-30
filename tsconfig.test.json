@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "packages/engine/test",
+    "packages/content/test",
+    "packages/protocol/test",
+    "packages/server/test",
+    "e2e",
+    "playwright.config.ts"
+  ]
+}
