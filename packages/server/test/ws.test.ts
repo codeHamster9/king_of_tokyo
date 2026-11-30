@@ -315,6 +315,31 @@ describe("kick", () => {
   });
 });
 
+describe("seeded RNG", () => {
+  it("replays the same opening when the server is given an rngSeed", async () => {
+    const openings: Array<{
+      firstSeat: number | undefined;
+      shop: readonly (string | null)[] | undefined;
+    }> = [];
+    for (let run = 0; run < 2; run += 1) {
+      server = await startServer({ rngSeed: 967 });
+      const room = await createRoom(server.app);
+      const host = await connect(server.port, room.code, sessionCookie(room.token));
+      const guest = await connect(server.port, room.code);
+      await startTwoPlayerGame(host, guest);
+      const game = latest(host).game;
+      openings.push({ firstSeat: game?.firstSeat, shop: game?.shop });
+      host.close();
+      guest.close();
+      await server.app.close();
+      server = null;
+    }
+
+    expect(openings[0]).toEqual(openings[1]);
+    expect(openings[0]?.shop).toHaveLength(3);
+  });
+});
+
 describe("frame validation", () => {
   it("answers malformed JSON and malformed Commands with unknown_command", async () => {
     const { port, room } = await withRoom();
