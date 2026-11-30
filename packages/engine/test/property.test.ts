@@ -38,8 +38,16 @@ function commandFor(game: GameState, index: number): Command | null {
         choice: index % 3 === 0 ? "leave" : "stay",
       };
     }
-    case "buying":
+    case "buying": {
+      const slot = game.shop.findIndex((card) => card !== null);
+      if (index % 3 === 0 && slot >= 0) {
+        return { type: "buy", seat: game.turn.seat, slot };
+      }
+      if (index % 11 === 0) {
+        return { type: "sweep", seat: game.turn.seat };
+      }
       return { type: "endTurn", seat: game.turn.seat };
+    }
     case "ended":
       return null;
   }
@@ -103,6 +111,7 @@ export function assertInvariants(game: GameState): void {
   }
 
   const shopCards = game.shop.filter((card) => card !== null).length;
+  expect(game.shop).toHaveLength(3);
   const kept = game.monsters.reduce((count, monster) => count + monster.keeps.length, 0);
   expect(game.deck.length + shopCards + game.discard.length + kept).toBe(pack.cards.length);
 }
