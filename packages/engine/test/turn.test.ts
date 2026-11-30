@@ -125,6 +125,15 @@ describe("Victory Points and the crown", () => {
     ]);
   });
 
+  it("lists the 20 VP winner first, then survivors by Victory Points", () => {
+    let game = withMonster(newGame(3), 0, { vp: 20 });
+    game = withMonster(game, 1, { vp: 3 });
+    game = withMonster(game, 2, { vp: 9 });
+    game = endTurn(buying(game));
+
+    expect(game.result?.standings.map((standing) => standing.seat)).toEqual([0, 2, 1]);
+  });
+
   it("keeps playing below 20", () => {
     let game = withMonster(newGame(), 0, { vp: 19 });
     game = endTurn(buying(game));
@@ -160,6 +169,15 @@ describe("Victory Points and the crown", () => {
     expect(game.result?.winnerSeat).toBe(0);
     expect(monster(game, 1).eliminated).toBe(true);
     expect(monster(game, 0).place).toBe("outside");
+  });
+
+  it("lists the last standing winner first, then eliminated Monsters in reverse elimination order", () => {
+    let game = withMonster(newGame(3), 1, { place: "city", life: 1 });
+    game = withMonster(game, 2, { place: "city", life: 1 });
+    game = commit(roll(game, ["smash", "1", "1", "1", "1", "1"]));
+
+    expect(game.result?.winnerSeat).toBe(0);
+    expect(game.result?.standings.map((standing) => standing.seat)).toEqual([0, 2, 1]);
   });
 
   it("never crowns an eliminated Monster even with 20 Victory Points", () => {

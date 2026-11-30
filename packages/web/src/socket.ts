@@ -1,9 +1,8 @@
-import { serverMessageSchema } from "@kot/protocol";
+import { closeReasonForCode, serverMessageSchema } from "@kot/protocol";
 import type { Connector, RoomConnection, SocketHandlers } from "./store";
 
 const RETRY_BASE_MS = 500;
 const RETRY_MAX_MS = 8_000;
-const FATAL_CODES = new Set([4403, 4404, 4409, 4410]);
 
 /**
  * The real transport at `/r/:code/ws`. A normal close reconnects with
@@ -57,7 +56,7 @@ export const connectRoomSocket: Connector = (
         return;
       }
       handlers.onClose(event.code, event.reason);
-      if (FATAL_CODES.has(event.code)) {
+      if (closeReasonForCode(event.code) !== null) {
         return;
       }
       const delay = Math.min(RETRY_BASE_MS * 2 ** attempts, RETRY_MAX_MS);

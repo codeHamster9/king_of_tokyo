@@ -94,6 +94,10 @@ export interface YieldPrompt {
   readonly id: string;
   readonly seat: number;
   readonly kind: "yield";
+  /** The raw Smash/Attack size that caused the Wound. */
+  readonly attack: number;
+  /** Life Points the defender actually lost to that Attack. */
+  readonly wounds: number;
 }
 
 export interface Standing {
@@ -131,6 +135,8 @@ export interface GameState {
   readonly deck: readonly string[];
   readonly discard: readonly string[];
   readonly result: GameResult | null;
+  /** Seats in the order they were eliminated; the standings reverse it. */
+  readonly eliminations: readonly number[];
 }
 
 /**

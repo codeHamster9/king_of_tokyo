@@ -53,7 +53,8 @@ export function YieldModal({
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="yield-title">
         <h2 id="yield-title">Yield Tokyo?</h2>
         <p>
-          {monsterName} was wounded in Tokyo. Life remaining: {life}/{maxLife}.
+          {monsterName} was wounded in Tokyo. Attack {prompt.attack}, Wounds taken {prompt.wounds}.
+          Life remaining: {life}/{maxLife}.
         </p>
         <p>
           <span role="timer">{seconds}s</span> left to decide.

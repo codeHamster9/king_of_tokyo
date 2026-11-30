@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CardDefinition, Command, ContentPack, GameState } from "../src/index.js";
-import { createGame, effectiveCardCost, step } from "../src/index.js";
+import { createGame, diceCount, effectiveCardCost, step, throwsPerTurn } from "../src/index.js";
 import {
   firstSeatRng,
   MONSTER_IDS,
@@ -281,6 +281,33 @@ describe("Card damage", () => {
     const after = buy(game, 0, 0, content);
     expect(monster(after, 1).life).toBe(9);
     expect(monster(after, 2).life).toBe(8);
+  });
+});
+
+describe("Acting Monster selectors", () => {
+  const content = shopPack([
+    card("card.extra-head", [{ type: "diceCount", amount: 1 }], 1, "keep"),
+    card("card.extra-head-2", [{ type: "diceCount", amount: 1 }], 1, "keep"),
+    card("card.extra-head-3", [{ type: "diceCount", amount: 1 }], 1, "keep"),
+    card("card.brain", [{ type: "rerolls", amount: 1 }], 1, "keep"),
+  ]);
+
+  it("exposes the dice pool size, capped at eight, and the throws per turn", () => {
+    const plain = newGame();
+    expect(diceCount(plain, 0, content)).toBe(6);
+    expect(throwsPerTurn(plain, 0, content)).toBe(3);
+
+    const oneHead = withMonster(plain, 0, { keeps: ["card.extra-head"] });
+    expect(diceCount(oneHead, 0, content)).toBe(7);
+
+    const capped = withMonster(plain, 0, {
+      keeps: ["card.extra-head", "card.extra-head-2", "card.extra-head-3"],
+    });
+    expect(diceCount(capped, 0, content)).toBe(8);
+
+    const brain = withMonster(plain, 0, { keeps: ["card.extra-head", "card.brain"] });
+    expect(diceCount(brain, 0, content)).toBe(7);
+    expect(throwsPerTurn(brain, 0, content)).toBe(4);
   });
 });
 

@@ -67,6 +67,7 @@ describe("Table top bar and Monster boards", () => {
 
     const bunny = screen.getByRole("article", { name: /Cyber Bunny board/i });
     expect(within(bunny).getByText("CITY")).toBeTruthy();
+    expect(bunny.querySelector("img")?.getAttribute("src")).toBe("/monsters/cyber-bunny.svg");
   });
 
   it("marks eliminated Monsters", () => {
@@ -146,19 +147,65 @@ describe("Dice tray", () => {
     expect(sent).toEqual([{ type: "commitRoll" }]);
   });
 
-  it("shows a fourth throw and counter for Giant Brain", () => {
+  it("shows the server-derived fourth throw for Giant Brain", () => {
     renderTable(
       makeSnapshot({
         room: { phase: "playing" },
         game: {
           dice: [...dice],
           rollsUsed: 1,
+          throwsPerTurn: 4,
           monsters: [makeMonster(0, { keeps: ["card.giant-brain"] }), makeMonster(1)],
         },
         you: { isYourTurn: true },
       }),
     );
     expect(screen.getByText("throw 1 of 4")).toBeTruthy();
+  });
+
+  it("sizes the pre-roll tray from the acting Monster's Extra Head", () => {
+    renderTable(
+      makeSnapshot({
+        room: { phase: "playing" },
+        game: { dice: [], rollsUsed: 0, diceCount: 7 },
+        you: { isYourTurn: true },
+      }),
+    );
+    expect(screen.getAllByRole("img", { name: /Empty die/ })).toHaveLength(7);
+  });
+
+  it("clears the kept selection on a reroll that produces identical faces", () => {
+    const { rerender } = renderTable();
+    fireEvent.click(screen.getByRole("button", { name: "Die 1: 1" }));
+    expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(1);
+
+    rerender(
+      makeSnapshot({
+        version: 2,
+        room: { phase: "playing", gameNumber: 1 },
+        game: { dice: [...dice], rollsUsed: 2 },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+  });
+
+  it("clears the kept selection on a new Turn even when the faces and throw count match", () => {
+    const { rerender } = renderTable();
+    fireEvent.click(screen.getByRole("button", { name: "Die 1: 1" }));
+    expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(1);
+
+    rerender(
+      makeSnapshot({
+        version: 2,
+        room: { phase: "playing", gameNumber: 1 },
+        game: { dice: [...dice], rollsUsed: 1, turn: { seat: 1, number: 2 } },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
   });
 
   it("offers no dice controls while another Seat is acting", () => {
@@ -223,12 +270,13 @@ describe("Shop and buying", () => {
     );
   });
 
-  it("applies Alien Metabolism to the displayed Shop price", () => {
+  it("shows the server-derived Shop price with Alien Metabolism applied", () => {
     renderTable(
       makeSnapshot({
         room: { phase: "playing" },
         game: {
           phase: "buying",
+          shopCosts: [2, 4, 3],
           monsters: [
             makeMonster(0, { energy: 2, keeps: ["card.alien-metabolism"] }),
             makeMonster(1),
@@ -251,6 +299,8 @@ describe("Yield prompt", () => {
     seat: 0,
     kind: "yield" as const,
     deadline: "2026-01-01T00:00:25.000Z",
+    attack: 3,
+    wounds: 2,
   };
 
   function yieldSnapshot(you: { canAnswerPrompt: boolean; seat?: number }) {
@@ -275,6 +325,7 @@ describe("Yield prompt", () => {
     });
 
     const dialog = screen.getByRole("dialog", { name: /yield/i });
+    expect(within(dialog).getByText(/Attack 3, Wounds taken 2/)).toBeTruthy();
     expect(within(dialog).getByText(/Life remaining: 4\/10/)).toBeTruthy();
     expect(within(dialog).getByRole("timer").textContent).toBe("25s");
 

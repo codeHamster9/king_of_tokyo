@@ -1,3 +1,4 @@
+import { normalizeRoomCode } from "@kot/protocol";
 import { useState } from "react";
 import type { CreateRoomResult } from "../api";
 import { navigate } from "../navigation";
@@ -34,7 +35,7 @@ export function Landing({ createRoom, onJoin, error = null }: LandingProps) {
   };
 
   const join = (): void => {
-    const normalized = code.trim().toUpperCase();
+    const normalized = normalizeRoomCode(code);
     if (!ROOM_CODE.test(normalized)) {
       setCodeError("Enter a 6-character room code.");
       return;

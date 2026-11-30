@@ -45,6 +45,16 @@ describe("Landing", () => {
     expect(onJoin).toHaveBeenCalledWith("ABC123");
   });
 
+  it("normalizes Crockford I/L to 1 and O to 0 before joining", () => {
+    const onJoin = vi.fn();
+    render(<Landing createRoom={vi.fn()} onJoin={onJoin} />);
+
+    fireEvent.change(screen.getByLabelText("Room code"), { target: { value: "abci0o" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+
+    expect(onJoin).toHaveBeenCalledWith("ABC100");
+  });
+
   it("rejects a malformed code without asking the server", () => {
     const onJoin = vi.fn();
     render(<Landing createRoom={vi.fn()} onJoin={onJoin} />);

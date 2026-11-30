@@ -2,6 +2,20 @@ import { z } from "zod";
 
 export const PROTOCOL_VERSION = 1;
 
+/** Crockford base32: no I, L, O, or U. Codes are case-insensitive. */
+export const CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * Crockford base32 is case-insensitive and treats I/L as 1 and O as 0
+ * (ADR-0015). Invite links may arrive in any case.
+ */
+export function normalizeRoomCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[ILO]/g, (character) => (character === "O" ? "0" : "1"));
+}
+
 /**
  * The wire contract from `docs/protocol.md`. `@kot/protocol` deliberately has
  * no dependency: it must be safe for the browser to import at runtime.
@@ -127,6 +141,10 @@ export const promptViewSchema = z.object({
   seat: seatSchema,
   kind: z.literal("yield"),
   deadline: isoDateTimeSchema,
+  /** Raw Smash/Attack size that caused the Wound. */
+  attack: z.number().int().nonnegative(),
+  /** Life Points the defender actually lost. */
+  wounds: z.number().int().nonnegative(),
 });
 export type PromptView = z.infer<typeof promptViewSchema>;
 
@@ -136,10 +154,16 @@ export const gameViewSchema = z.object({
   turn: z.object({ seat: seatSchema, number: z.number().int().positive() }),
   monsters: z.array(monsterViewSchema),
   dice: z.array(faceSchema).max(8),
+  /** The acting Seat's dice pool: 6 + Extra Head, capped at 8. */
+  diceCount: z.number().int().min(1).max(8),
   /** 0..4: Giant Brain grants a fourth throw. */
   rollsUsed: z.number().int().min(0).max(4),
+  /** The acting Seat's maximum throws: 3 + Giant Brain. */
+  throwsPerTurn: z.number().int().min(1),
   prompt: promptViewSchema.nullable(),
   shop: z.array(cardIdSchema.nullable()).length(3),
+  /** Effective cost per slot for the acting Seat; null when sold out. */
+  shopCosts: z.array(z.number().int().nonnegative().nullable()).length(3),
   deckCount: z.number().int().nonnegative(),
   discard: z.array(cardIdSchema),
 });
@@ -192,4 +216,14 @@ export type CloseReason = keyof typeof CLOSE_CODES;
 
 export function closeDetails(reason: CloseReason): { code: number; reason: string } {
   return CLOSE_CODES[reason];
+}
+
+/** The fatal join reason for an application close code, or null if reconnectable. */
+export function closeReasonForCode(code: number): CloseReason | null {
+  for (const [reason, details] of Object.entries(CLOSE_CODES)) {
+    if (details.code === code) {
+      return reason as CloseReason;
+    }
+  }
+  return null;
 }

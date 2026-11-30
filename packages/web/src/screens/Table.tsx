@@ -3,11 +3,10 @@ import { useEffect, useState } from "react";
 import {
   cardById,
   cardName,
-  effectiveCost,
   faceLabel,
+  monsterArtUrl,
   monsterName,
   shopTypeLabel,
-  throwsFor,
 } from "../display";
 import type { CommandBody } from "../store";
 import { YieldBanner, YieldModal } from "./Yield";
@@ -42,7 +41,7 @@ export function Table(props: TableProps) {
   return <GameTable {...props} game={props.snapshot.game} />;
 }
 
-const EMPTY_DICE_SLOTS = ["one", "two", "three", "four", "five", "six"] as const;
+const EMPTY_DICE_SLOTS = ["one", "two", "three", "four", "five", "six", "seven", "eight"] as const;
 
 interface GameTableProps extends TableProps {
   game: GameView;
@@ -60,8 +59,10 @@ function GameTable({
 
   const ownMonster = game.monsters.find((monster) => monster.seat === you.seat);
   const acting = game.monsters.find((monster) => monster.seat === game.turn.seat);
-  const maxThrows = throwsFor(ownMonster?.keeps ?? []);
-  const diceKey = `${room.gameNumber}:${game.rollsUsed}:${game.dice.join("|")}`;
+  const maxThrows = game.throwsPerTurn;
+  // A reset follows the Turn and throw, never the faces: a reroll that lands
+  // on identical faces still starts a fresh selection.
+  const diceKey = `${room.gameNumber}:${game.turn.number}:${game.turn.seat}:${game.rollsUsed}`;
 
   const [kept, setKept] = useState<number[]>([]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new roll clears the local kept set
@@ -74,7 +75,6 @@ function GameTable({
   const toThrow = game.dice.map((_, index) => index).filter((index) => !kept.includes(index));
   const shopEmpty = game.shop.every((slot) => slot === null);
   const ownEnergy = ownMonster?.energy ?? 0;
-  const ownKeeps = ownMonster?.keeps ?? [];
   const buyReady = !disabled && you.isYourTurn && game.phase === "buying";
 
   const toggleKept = (index: number): void => {
@@ -121,7 +121,7 @@ function GameTable({
           </p>
           {game.dice.length === 0 ? (
             <div className="dice-tray">
-              {EMPTY_DICE_SLOTS.map((slot, index) => (
+              {EMPTY_DICE_SLOTS.slice(0, game.diceCount).map((slot, index) => (
                 <div
                   key={slot}
                   className="die is-empty"
@@ -152,13 +152,7 @@ function GameTable({
           )}
         </section>
 
-        <Shop
-          game={game}
-          keeps={ownKeeps}
-          energy={ownEnergy}
-          canBuy={buyReady}
-          onCommand={onCommand}
-        />
+        <Shop game={game} energy={ownEnergy} canBuy={buyReady} onCommand={onCommand} />
       </section>
 
       <section className="boards" aria-label="Monsters">
@@ -251,13 +245,12 @@ function GameTable({
 
 interface ShopProps {
   game: GameView;
-  keeps: readonly string[];
   energy: number;
   canBuy: boolean;
   onCommand: (command: CommandBody) => void;
 }
 
-function Shop({ game, keeps, energy, canBuy, onCommand }: ShopProps) {
+function Shop({ game, energy, canBuy, onCommand }: ShopProps) {
   return (
     <section className="shop" aria-label="Shop">
       <h2>Shop</h2>
@@ -275,7 +268,8 @@ function Shop({ game, keeps, energy, canBuy, onCommand }: ShopProps) {
               </article>
             );
           }
-          const cost = effectiveCost(card, keeps);
+          // The server prices the slot for the acting Seat; null is sold out.
+          const cost = game.shopCosts[position] ?? 0;
           return (
             <article key={position} className="shop-slot" aria-label={`Shop slot ${position + 1}`}>
               <h3>{card.name}</h3>
@@ -319,6 +313,7 @@ function MonsterBoard({ monster, acting }: MonsterBoardProps) {
         {monster.place === "city" && <span className="badge place">CITY</span>}
         {monster.place === "bay" && <span className="badge place">BAY</span>}
       </header>
+      <MonsterArt monsterId={monster.monsterId} />
       <p>
         Life {monster.life}/{monster.maxLife}
       </p>
@@ -336,6 +331,12 @@ function MonsterBoard({ monster, acting }: MonsterBoardProps) {
       )}
     </article>
   );
+}
+
+/** The name sits next to the art, so the image is decorative. */
+function MonsterArt({ monsterId }: { monsterId: string | null }) {
+  const src = monsterArtUrl(monsterId);
+  return src === null ? null : <img className="monster-art" src={src} alt="" />;
 }
 
 function actorName(acting: MonsterView | undefined): string {

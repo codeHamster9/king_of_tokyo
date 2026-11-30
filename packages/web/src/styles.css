@@ -188,10 +188,11 @@ h2 {
 }
 
 .monster-art {
+  display: block;
   width: 2.2rem;
   height: 2.2rem;
   border-radius: 8px;
-  background: linear-gradient(135deg, #3a4656, #222a34 60%, #46505f);
+  object-fit: cover;
   border: 1px solid var(--line);
 }
 

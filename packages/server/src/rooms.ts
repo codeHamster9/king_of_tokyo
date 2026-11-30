@@ -69,17 +69,6 @@ export function createRoom(code: string, token: string, now: number): Room {
   };
 }
 
-/**
- * Crockford base32 is case-insensitive and treats I/L as 1 and O as 0
- * (ADR-0015). Invite links may arrive in any case.
- */
-export function normalizeRoomCode(raw: string): string {
-  return raw
-    .trim()
-    .toUpperCase()
-    .replace(/[ILO]/g, (character) => (character === "O" ? "0" : "1"));
-}
-
 export function occupiedSeats(room: Room): number[] {
   const result: number[] = [];
   room.seats.forEach((seat, index) => {
