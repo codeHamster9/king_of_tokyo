@@ -56,7 +56,7 @@ Dependency direction is one-way: `web → protocol, content`, `server → engine
 - `pnpm dev` — `tsx watch` for the server plus a Vite dev server proxying HTTP and `/r/:code/ws`.
 - `pnpm build` — `tsc -b` for engine/content/protocol/server, `vite build` for web.
 - `pnpm start` — one Node process serving `packages/web/dist`, the `/r/:code/*` SPA fallback, and `/r/:code/ws`.
-- Config: `PORT`, `YIELD_SECONDS=30`, `ABANDON_SECONDS=60`, `EMPTY_ROOM_SECONDS=600`, `COOKIE_SECURE`, `MAX_ROOMS=200`, `NODE_ENV`.
+- Config: `PORT`, `YIELD_SECONDS=30`, `ABANDON_SECONDS=60`, `EMPTY_ROOM_SECONDS=600`, `COOKIE_SECURE`, `MAX_ROOMS=200`, `NODE_ENV`, and `RNG_SEED` (test-only; seeds every Room's RNG so a browser run replays the same dice and Shop. An integer is used directly; any other text is hashed).
 
 ## Deployment
 

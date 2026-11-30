@@ -1,6 +1,7 @@
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { BASE_V1 } from "@kot/content";
+import { createSeededRng } from "@kot/engine";
 import { PROTOCOL_VERSION } from "@kot/protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerHttpRoutes, registerSpa } from "./http.js";
@@ -16,12 +17,21 @@ export interface ServerOptions extends HubOptions {
   cookieSecure?: boolean;
   webRoot?: string | null;
   logger?: boolean;
+  /**
+   * Seeds every Room's RNG from one value. Tests use it to make dice and Shop
+   * order reproducible; production leaves it unset and gets the crypto RNG.
+   */
+  rngSeed?: number | string;
 }
 
 export async function createServer(options: ServerOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? process.env.NODE_ENV !== "test",
   });
+
+  const seed = options.rngSeed;
+  const rngFactory =
+    options.rngFactory ?? (seed === undefined ? undefined : () => createSeededRng(seed));
 
   const hub = new RoomHub({
     maxRooms: options.maxRooms ?? envInteger("MAX_ROOMS", DEFAULT_MAX_ROOMS),
@@ -35,7 +45,7 @@ export async function createServer(options: ServerOptions = {}): Promise<Fastify
     timers: options.timers,
     tokenFactory: options.tokenFactory,
     codeFactory: options.codeFactory,
-    rngFactory: options.rngFactory,
+    rngFactory,
     policy: options.policy,
   });
   const cookieSecure = options.cookieSecure ?? envCookieSecure();
