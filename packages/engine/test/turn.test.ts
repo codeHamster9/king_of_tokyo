@@ -145,7 +145,7 @@ describe("Victory Points and the crown", () => {
   it("does not crown from Victory Points gained during Resolve Dice", () => {
     let game = withMonster(newGame(), 0, { vp: 19 });
     game = commit(roll(game, ["1", "1", "1", "1", "1", "1"]));
-    expect(monster(game, 0).vp).toBe(25);
+    expect(monster(game, 0).vp).toBe(23);
     expect(game.result).toBeNull();
     expect(game.phase).toBe("buying");
 

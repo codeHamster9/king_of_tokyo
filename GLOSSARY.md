@@ -69,7 +69,7 @@ A Monster at 0 Life Points, out of the Game; it takes no further Turns and its K
 _Avoid_: dead, knocked out, out (unqualified)
 
 **Victory Points**:
-A Monster’s score. Setup is 0. Reaching 20 at end of turn wins, unless that Monster is also at 0 Life Points that turn (eliminated, not winner).
+A Monster’s score. Setup is 0. Numbered dice score only as sets of three or more: a triple of 1, 2, or 3 is worth that many points (three 3s are 3, not 9), and each extra matching die adds 1. Reaching 20 at end of turn wins, unless that Monster is also at 0 Life Points that turn (eliminated, not winner).
 _Avoid_: VP, stars, points (unqualified)
 
 **Energy**:

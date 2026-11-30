@@ -410,13 +410,18 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
   let energyGain = 0;
   let hearts = 0;
   let smash = 0;
+  const numbered: Record<"1" | "2" | "3", number> = { "1": 0, "2": 0, "3": 0 };
   for (const face of game.dice) {
-    if (face === "1") vpGain += 1;
-    else if (face === "2") vpGain += 2;
-    else if (face === "3") vpGain += 3;
+    if (face === "1" || face === "2" || face === "3") numbered[face] += 1;
     else if (face === "energy") energyGain += 1;
     else if (face === "heart") hearts += 1;
     else if (face === "smash") smash += 1;
+  }
+  // A numbered face scores only as a triple: three 3s are 3 VP, not 9, and
+  // each die beyond the triple adds one more (ADR-0012's "numbered sets").
+  for (const value of ["1", "2", "3"] as const) {
+    const count = numbered[value];
+    if (count >= 3) vpGain += Number(value) + (count - 3);
   }
 
   let next = updateMonster(game, roller.seat, (monster) => ({

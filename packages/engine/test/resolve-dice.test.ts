@@ -29,16 +29,31 @@ function answer(game: GameState, seat: number, choice: "stay" | "leave") {
 }
 
 describe("Resolve Dice: numbered sets, Energy, Hearts", () => {
-  it("scores each numbered face at its face value", () => {
-    const game = commit(roll(newGame(), ["1", "2", "3", "1", "2", "3"]));
-    expect(monster(game, 0).vp).toBe(12);
+  it("scores a numbered triple at its face value", () => {
+    const game = commit(roll(newGame(), ["3", "3", "3", "heart", "energy", "smash"]));
+    expect(monster(game, 0).vp).toBe(3);
     expect(game.phase).toBe("buying");
+  });
+
+  it("adds one VP per die beyond a triple", () => {
+    const game = commit(roll(newGame(), ["3", "3", "3", "3", "energy", "smash"]));
+    expect(monster(game, 0).vp).toBe(4);
+  });
+
+  it("scores no numbered face without a triple", () => {
+    const game = commit(roll(newGame(), ["1", "2", "3", "1", "2", "3"]));
+    expect(monster(game, 0).vp).toBe(0);
+  });
+
+  it("scores each qualifying triple separately", () => {
+    const game = commit(roll(newGame(), ["1", "1", "1", "2", "2", "2"]));
+    expect(monster(game, 0).vp).toBe(3);
   });
 
   it("gives one Energy per energy face", () => {
     const game = commit(roll(newGame(), ["energy", "energy", "energy", "1", "1", "1"]));
     expect(monster(game, 0).energy).toBe(3);
-    expect(monster(game, 0).vp).toBe(3);
+    expect(monster(game, 0).vp).toBe(1);
   });
 
   it("heals Hearts outside Tokyo, capped at maxLife", () => {
@@ -251,14 +266,14 @@ describe("Tokyo entry", () => {
 describe("Duel rewards", () => {
   it("grants 1 Energy instead of 1 Victory Point on entering Tokyo", () => {
     const game = commit(roll(newGame(2), ["smash", "1", "1", "1", "1", "1"]));
-    expect(monster(game, 0).vp).toBe(5);
+    expect(monster(game, 0).vp).toBe(3);
     expect(monster(game, 0).energy).toBe(1);
     expect(monster(game, 0).place).toBe("city");
   });
 
   it("does not grant the Duel entry reward in a three-Monster Game", () => {
     const game = commit(roll(newGame(3), ["smash", "1", "1", "1", "1", "1"]));
-    expect(monster(game, 0).vp).toBe(6);
+    expect(monster(game, 0).vp).toBe(4);
     expect(monster(game, 0).energy).toBe(0);
   });
 });

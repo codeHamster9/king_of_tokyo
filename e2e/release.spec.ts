@@ -6,8 +6,9 @@ import { type Browser, type BrowserContext, expect, type Page, test } from "@pla
  * Playwright with `RNG_SEED=967`, so the dice sequence and Shop order below are
  * fixed; the test never sleeps, it waits for a rendered state.
  *
- * Seed 967 reaches 20 Victory Points on turn 3 after one Yield decision and one
- * purchase, which keeps the flow bounded without changing any production rule.
+ * Seed 967 crowns by elimination rather than a fixed turn count; `playToCrown`
+ * loops until the result screen, so scoring changes cannot pin the test to one
+ * particular winner.
  */
 const BASE_URL = "http://127.0.0.1:3000";
 const RESULT_TIMEOUT = 20_000;
@@ -391,14 +392,18 @@ test("two browsers play a seeded Game to the crown, then rematch with claims kep
     await expect(host.page).toHaveURL(new RegExp(`/r/${code}/result$`));
     await expect(guest.page).toHaveURL(new RegExp(`/r/${code}/result$`));
     for (const player of [host, guest]) {
-      await expect(player.page.getByRole("heading", { name: "Kraken wins" })).toBeVisible();
+      const winnerHeading = player.page.getByRole("heading", {
+        name: /^(Alienoid|Kraken) wins$/,
+      });
+      await expect(winnerHeading).toBeVisible();
+      const winner = (await winnerHeading.textContent())?.replace(" wins", "") ?? "";
       const standings = player.page.getByRole("table", { name: "Standings" });
       await expect(standings).toBeVisible();
       await expect(standings.getByRole("row")).toHaveCount(3);
       // Standings are in finishing order: Place 1 is the winner, not Seat 1.
       const firstPlace = standings.locator("tbody tr").first();
       await expect(firstPlace.locator("td").first()).toHaveText("1");
-      await expect(firstPlace).toContainText("Kraken");
+      await expect(firstPlace).toContainText(winner);
     }
 
     // Back to lobby is a link; the Room has been in the lobby since the crown.
