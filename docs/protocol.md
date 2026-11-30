@@ -30,7 +30,8 @@ type Message =
 
 ```ts
 type Face = "1" | "2" | "3" | "heart" | "energy" | "smash";
-type Place = "outside" | "city";
+// Bay is modeled by ADR-0006; v1 Games never place a Monster there.
+type Place = "outside" | "city" | "bay";
 
 interface Snapshot {
   version: number;
@@ -75,7 +76,7 @@ interface GameView {
   turn: { seat: number; number: number };
   monsters: MonsterView[];       // by seat, clockwise; eliminated Monsters stay
   dice: Face[];                  // empty before the first roll, then 6 + Extra Head dice
-  rollsUsed: 0 | 1 | 2 | 3;
+  rollsUsed: 0 | 1 | 2 | 3 | 4;  // Giant Brain grants a fourth throw
   prompt: PromptView | null;     // v1 has at most one, for Yield
   shop: (string | null)[];       // three card ids; null when the deck is empty
   deckCount: number;             // never the deck order
@@ -161,11 +162,24 @@ A purchase that eliminates the buyer ends their turn; a purchase or Attack that 
 
 If the process already holds `MAX_ROOMS` (default 200), creation fails with `503 room_capacity` and creates neither a Room nor a token, so the browser can retry later without cleaning up. A generated code that collides with a live Room is regenerated; a few collisions in a row are also `503 room_capacity` rather than an unbounded retry loop.
 
+A non-Host joining an existing Room opens the socket without a cookie: the first successful handshake mints a Room-scoped token, takes the first free Seat, and returns `Set-Cookie` on the 101 response. An existing token reconnects to its Seat. A token revoked by `kick` is rejected rather than minting a second Seat for the same browser.
+
 ## Errors
 
 `stale_version`, `not_seated`, `not_host`, `illegal_phase`, `not_your_turn`, `illegal_roll`, `illegal_purchase`, `unknown_prompt`, `seat_taken`, `unknown_command`.
 
 Join-time failures — Room full, Game already running, unknown code — reject the WebSocket handshake, not a Command. Room-creation failures are HTTP status codes; `room_capacity` is never sent as a Command error.
+
+The handshake upgrades and then closes immediately with an application close code, so the browser can read the reason from its `close` event:
+
+| Code | Reason | Meaning |
+|---|---|---|
+| `4404` | `unknown_room` | no Room at that code, or it was destroyed |
+| `4409` | `room_full` | all four Seats are occupied |
+| `4410` | `game_in_progress` | a Game is running and the token is unknown |
+| `4403` | `token_revoked` | the Room revoked this token (kick) |
+
+A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 
 ## Server-only state
 
