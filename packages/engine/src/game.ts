@@ -281,6 +281,38 @@ function endTurn(
   return advanceTurn(game);
 }
 
+/**
+ * Eliminates a Monster outside the dice (policy Abandon). The outcome is the
+ * same as reaching 0 Life Points: out of the Game, keeps discarded, Tokyo
+ * emptied. A Prompt it owned disappears, an active Turn passes, and the last
+ * standing Monster crowns immediately.
+ */
+export function eliminateMonster(game: GameState, seat: number): GameState {
+  const monster = monsterAt(game, seat);
+  if (game.result !== null || monster.eliminated) {
+    return game;
+  }
+
+  let next = updateMonster(game, seat, (current) => ({
+    ...current,
+    life: 0,
+    eliminated: true,
+    place: "outside" as const,
+  }));
+  next = discardKeeps(next, seat);
+
+  if (next.prompt?.seat === seat) {
+    next = { ...next, phase: "buying", prompt: null };
+  }
+
+  const lastStanding = finishIfLastStanding(next);
+  if (lastStanding !== null) {
+    return lastStanding;
+  }
+
+  return next.turn.seat === seat ? advanceTurn(next) : next;
+}
+
 /** Passes the Turn clockwise and applies start-of-Turn Tokyo Victory Points. */
 function advanceTurn(game: GameState): GameState {
   const current = monsterAt(game, game.turn.seat);
