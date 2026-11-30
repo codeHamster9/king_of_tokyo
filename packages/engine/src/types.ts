@@ -147,4 +147,6 @@ export type Command =
       readonly promptId: string;
       readonly choice: "stay" | "leave";
     }
-  | { readonly type: "endTurn"; readonly seat?: number };
+  | { readonly type: "endTurn"; readonly seat?: number }
+  | { readonly type: "buy"; readonly seat?: number; readonly slot: number }
+  | { readonly type: "sweep"; readonly seat?: number };

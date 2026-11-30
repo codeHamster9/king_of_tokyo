@@ -1,5 +1,7 @@
 import { validateContentPack } from "./content.js";
 import type {
+  CardDefinition,
+  CardEffect,
   Command,
   ContentPack,
   Face,
@@ -13,8 +15,10 @@ import type {
 } from "./types.js";
 
 const BASE_DICE = 6;
+const MAX_DICE = 8;
 const THROWS_PER_TURN = 3;
 const SHOP_SLOTS = 3;
+const SWEEP_COST = 2;
 
 /** Creates the initial Game. Throws on an invalid pack or Seat setup. */
 export function createGame(seats: readonly GameSeat[], pack: ContentPack, rng: Rng): GameState {
@@ -69,16 +73,20 @@ export function createGame(seats: readonly GameSeat[], pack: ContentPack, rng: R
 }
 
 /** Applies one Command. An illegal Command returns the Game unchanged. */
-export function step(game: GameState, command: Command, _pack: ContentPack, rng: Rng): GameState {
+export function step(game: GameState, command: Command, pack: ContentPack, rng: Rng): GameState {
   switch (command.type) {
     case "roll":
-      return roll(game, command, rng);
+      return roll(game, command, pack, rng);
     case "commitRoll":
-      return commitRoll(game, command);
+      return commitRoll(game, command, pack);
     case "answerPrompt":
       return answerPrompt(game, command);
     case "endTurn":
       return endTurn(game, command);
+    case "buy":
+      return buy(game, command, pack);
+    case "sweep":
+      return sweep(game, command);
     default:
       // A malformed runtime Command is illegal and changes nothing.
       return game;
@@ -88,13 +96,14 @@ export function step(game: GameState, command: Command, _pack: ContentPack, rng:
 function roll(
   game: GameState,
   command: { readonly type: "roll"; readonly seat?: number; readonly reroll: readonly number[] },
+  pack: ContentPack,
   rng: Rng,
 ): GameState {
   if (
     game.phase !== "awaitingRoll" ||
     game.result !== null ||
     !actsAs(command, game.turn.seat) ||
-    game.rollsUsed >= THROWS_PER_TURN
+    game.rollsUsed >= throwsPerTurn(game, game.turn.seat, pack)
   ) {
     return game;
   }
@@ -104,7 +113,7 @@ function roll(
       return game;
     }
     const dice: Face[] = [];
-    for (let index = 0; index < BASE_DICE; index += 1) {
+    for (let index = 0; index < diceCount(game, game.turn.seat, pack); index += 1) {
       dice.push(rollFace(rng));
     }
     return { ...game, dice, rollsUsed: 1 };
@@ -148,6 +157,7 @@ function isRerollSet(reroll: readonly number[], diceCount: number): boolean {
 function commitRoll(
   game: GameState,
   command: { readonly type: "commitRoll"; readonly seat?: number },
+  pack: ContentPack,
 ): GameState {
   if (
     game.phase !== "awaitingRoll" ||
@@ -157,7 +167,95 @@ function commitRoll(
   ) {
     return game;
   }
-  return applyResolveDice(game);
+  return applyResolveDice(game, pack);
+}
+
+function buy(
+  game: GameState,
+  command: { readonly type: "buy"; readonly seat?: number; readonly slot: number },
+  pack: ContentPack,
+): GameState {
+  if (
+    game.phase !== "buying" ||
+    game.result !== null ||
+    !actsAs(command, game.turn.seat) ||
+    !Number.isInteger(command.slot) ||
+    command.slot < 0 ||
+    command.slot >= SHOP_SLOTS
+  ) {
+    return game;
+  }
+
+  const cardId = game.shop[command.slot];
+  if (cardId === null || cardId === undefined) {
+    return game;
+  }
+  const definition = cardDefinition(pack, cardId);
+  const buyer = monsterAt(game, game.turn.seat);
+  if (definition === undefined || buyer.eliminated) {
+    return game;
+  }
+
+  const cost = Math.max(0, definition.cost + passiveAmount(game, buyer.seat, pack, "costDelta"));
+  if (buyer.energy < cost) {
+    return game;
+  }
+
+  // The purchase is one atomic commit: pay, refill the slot, then resolve.
+  let next = updateMonster(game, buyer.seat, (monster) => ({
+    ...monster,
+    energy: monster.energy - cost,
+  }));
+  next = refillShopSlot(next, command.slot);
+
+  if (definition.kind === "keep") {
+    next = updateMonster(next, buyer.seat, (monster) => ({
+      ...monster,
+      keeps: [...monster.keeps, cardId],
+    }));
+    next = applyCardEffects(next, buyer.seat, definition.effects, pack);
+  } else {
+    next = applyCardEffects(next, buyer.seat, definition.effects, pack);
+    next = { ...next, discard: [...next.discard, cardId] };
+  }
+
+  const lastStanding = finishIfLastStanding(next);
+  if (lastStanding !== null) {
+    return lastStanding;
+  }
+
+  // A purchase that eliminates the buyer ends their turn (docs/protocol.md).
+  if (monsterAt(next, buyer.seat).eliminated) {
+    return advanceTurn(next);
+  }
+  return next;
+}
+
+function sweep(
+  game: GameState,
+  command: { readonly type: "sweep"; readonly seat?: number },
+): GameState {
+  if (game.phase !== "buying" || game.result !== null || !actsAs(command, game.turn.seat)) {
+    return game;
+  }
+  const current = monsterAt(game, game.turn.seat);
+  const cards = game.shop.filter((card): card is string => card !== null);
+  if (current.eliminated || current.energy < SWEEP_COST || cards.length === 0) {
+    return game;
+  }
+
+  let next = updateMonster(game, current.seat, (monster) => ({
+    ...monster,
+    energy: monster.energy - SWEEP_COST,
+  }));
+  next = { ...next, discard: [...next.discard, ...cards] };
+
+  const deck = [...next.deck];
+  const shop: (string | null)[] = [];
+  for (let slot = 0; slot < SHOP_SLOTS; slot += 1) {
+    shop.push(deck.shift() ?? null);
+  }
+  return { ...next, shop, deck };
 }
 
 function endTurn(
@@ -169,16 +267,26 @@ function endTurn(
   }
   const current = monsterAt(game, game.turn.seat);
   if (current.eliminated || current.life <= 0) {
-    return game;
+    const lastStanding = finishIfLastStanding(game);
+    if (lastStanding !== null) {
+      return lastStanding;
+    }
+    return advanceTurn(game);
   }
 
   if (current.vp >= 20) {
     return crown(game, current.seat);
   }
 
+  return advanceTurn(game);
+}
+
+/** Passes the Turn clockwise and applies start-of-Turn Tokyo Victory Points. */
+function advanceTurn(game: GameState): GameState {
+  const current = monsterAt(game, game.turn.seat);
   const nextSeat = nextLivingSeat(game, current.seat);
   if (nextSeat === null) {
-    return crown(game, current.seat);
+    return crown(game, current.eliminated ? null : current.seat);
   }
 
   let next: GameState = {
@@ -248,9 +356,10 @@ function answerPrompt(
  * ADR-0012: numbered sets, Energy, Hearts, then the whole Attack as one batch,
  * then the Yield decision, then Tokyo entry as the last action.
  */
-function applyResolveDice(game: GameState): GameState {
+function applyResolveDice(game: GameState, pack: ContentPack): GameState {
   const roller = monsterAt(game, game.turn.seat);
   const rollerPlace = roller.place;
+  const hitAll = hasKeptEffect(game, roller.seat, pack, "attacksHitAll");
 
   let vpGain = 0;
   let energyGain = 0;
@@ -274,18 +383,22 @@ function applyResolveDice(game: GameState): GameState {
   }));
 
   const wounded: number[] = [];
-  if (smash > 0) {
+  const tokyoOccupied = next.monsters.some(
+    (monster) => !monster.eliminated && (monster.place === "city" || monster.place === "bay"),
+  );
+  // A roller outside an empty Tokyo enters instead of damaging, Nova Breath included.
+  const canDamage = rollerPlace !== "outside" || tokyoOccupied;
+  if (smash > 0 && canDamage) {
     const targets = next.monsters.filter(
       (monster) =>
         !monster.eliminated &&
         monster.seat !== roller.seat &&
-        isOtherSideOfTokyo(rollerPlace, monster.place),
+        (hitAll || isOtherSideOfTokyo(rollerPlace, monster.place)),
     );
     for (const target of targets) {
-      next = woundMonster(next, target.seat, smash);
-      if (monsterAt(next, target.seat).eliminated) {
-        next = discardKeeps(next, target.seat);
-      } else {
+      const wound = damageMonster(next, target.seat, smash, pack);
+      next = wound.game;
+      if (wound.wounded && !monsterAt(next, target.seat).eliminated) {
         wounded.push(target.seat);
       }
     }
@@ -318,17 +431,192 @@ function applyResolveDice(game: GameState): GameState {
   return { ...next, phase: "buying", prompt: null };
 }
 
-function woundMonster(game: GameState, seat: number, amount: number): GameState {
-  return updateMonster(game, seat, (monster) => {
-    if (monster.eliminated) {
-      return monster;
+interface DamageResult {
+  readonly game: GameState;
+  /** True only when at least one Life Point was actually lost. */
+  readonly wounded: boolean;
+}
+
+/**
+ * Applies one damage instance. Armor Plating reduces each instance by 1; a
+ * card is one instance, and one Attack is one instance per target.
+ */
+function damageMonster(
+  game: GameState,
+  seat: number,
+  amount: number,
+  pack: ContentPack,
+): DamageResult {
+  const monster = monsterAt(game, seat);
+  if (monster.eliminated) {
+    return { game, wounded: false };
+  }
+  const reduction = passiveAmount(game, seat, pack, "damageReduction");
+  const dealt = Math.max(0, amount - reduction);
+  if (dealt === 0) {
+    return { game, wounded: false };
+  }
+  const life = Math.max(0, monster.life - dealt);
+  let next = updateMonster(game, seat, (current) =>
+    life > 0
+      ? { ...current, life }
+      : { ...current, life: 0, eliminated: true, place: "outside" as const },
+  );
+  if (life === 0) {
+    next = discardKeeps(next, seat);
+  }
+  return { game: next, wounded: true };
+}
+
+/** Resolves a card's typed effects once, in printed order. */
+function applyCardEffects(
+  game: GameState,
+  seat: number,
+  effects: readonly CardEffect[],
+  pack: ContentPack,
+): GameState {
+  let next = game;
+  for (const effect of effects) {
+    switch (effect.type) {
+      case "gainVp":
+        next = updateMonster(next, seat, (monster) => ({
+          ...monster,
+          vp: monster.vp + effect.amount,
+        }));
+        break;
+      case "heal":
+        next = updateMonster(next, seat, (monster) =>
+          monster.eliminated
+            ? monster
+            : { ...monster, life: Math.min(monster.maxLife, monster.life + effect.amount) },
+        );
+        break;
+      case "gainEnergy":
+        next = updateMonster(next, seat, (monster) => ({
+          ...monster,
+          energy: monster.energy + effect.amount,
+        }));
+        break;
+      case "maxLife":
+        next = updateMonster(next, seat, (monster) => ({
+          ...monster,
+          maxLife: monster.maxLife + effect.amount,
+        }));
+        break;
+      case "damageSelf":
+        next = damageMonster(next, seat, effect.amount, pack).game;
+        break;
+      case "damageAllOthers": {
+        const targets = next.monsters
+          .filter((monster) => !monster.eliminated && monster.seat !== seat)
+          .map((monster) => monster.seat);
+        for (const target of targets) {
+          next = damageMonster(next, target, effect.amount, pack).game;
+        }
+        break;
+      }
+      case "othersLoseVp":
+        next = {
+          ...next,
+          monsters: next.monsters.map((monster) =>
+            monster.seat === seat || monster.eliminated
+              ? monster
+              : { ...monster, vp: Math.max(0, monster.vp - effect.amount) },
+          ),
+        };
+        break;
+      case "othersLoseHalfEnergy":
+        next = {
+          ...next,
+          monsters: next.monsters.map((monster) =>
+            monster.seat === seat || monster.eliminated
+              ? monster
+              : { ...monster, energy: monster.energy - Math.floor(monster.energy / 2) },
+          ),
+        };
+        break;
+      // Passive Keep effects are read from the Monster's keeps when needed.
+      case "diceCount":
+      case "rerolls":
+      case "costDelta":
+      case "damageReduction":
+      case "attacksHitAll":
+        break;
     }
-    const life = Math.max(0, monster.life - amount);
-    if (life > 0) {
-      return { ...monster, life };
+  }
+  return next;
+}
+
+/** The number of dice this Monster throws: six, plus Extra Head, capped at eight. */
+function diceCount(game: GameState, seat: number, pack: ContentPack): number {
+  return Math.min(MAX_DICE, BASE_DICE + passiveAmount(game, seat, pack, "diceCount"));
+}
+
+/** Three throws, plus Giant Brain. */
+function throwsPerTurn(game: GameState, seat: number, pack: ContentPack): number {
+  return THROWS_PER_TURN + passiveAmount(game, seat, pack, "rerolls");
+}
+
+function cardDefinition(pack: ContentPack, cardId: string): CardDefinition | undefined {
+  return pack.cards.find((card) => card.id === cardId);
+}
+
+function keptEffects(game: GameState, seat: number, pack: ContentPack): CardEffect[] {
+  const monster = monsterAt(game, seat);
+  const effects: CardEffect[] = [];
+  for (const cardId of monster.keeps) {
+    const card = cardDefinition(pack, cardId);
+    if (card !== undefined) {
+      effects.push(...card.effects);
     }
-    return { ...monster, life: 0, eliminated: true, place: "outside" };
-  });
+  }
+  return effects;
+}
+
+type AmountEffectType = "diceCount" | "rerolls" | "costDelta" | "damageReduction";
+
+function passiveAmount(
+  game: GameState,
+  seat: number,
+  pack: ContentPack,
+  wanted: AmountEffectType,
+): number {
+  let total = 0;
+  for (const effect of keptEffects(game, seat, pack)) {
+    if (effect.type === wanted) {
+      total += effectAmount(effect);
+    }
+  }
+  return total;
+}
+
+function effectAmount(effect: CardEffect): number {
+  switch (effect.type) {
+    case "gainVp":
+    case "heal":
+    case "damageSelf":
+    case "damageAllOthers":
+    case "othersLoseVp":
+    case "gainEnergy":
+    case "maxLife":
+    case "diceCount":
+    case "rerolls":
+    case "costDelta":
+    case "damageReduction":
+      return effect.amount;
+    case "othersLoseHalfEnergy":
+    case "attacksHitAll":
+      return 0;
+  }
+}
+
+function hasKeptEffect(
+  game: GameState,
+  seat: number,
+  pack: ContentPack,
+  wanted: "attacksHitAll",
+): boolean {
+  return keptEffects(game, seat, pack).some((effect) => effect.type === wanted);
 }
 
 function discardKeeps(game: GameState, seat: number): GameState {
@@ -436,6 +724,28 @@ function fillShop(deck: readonly string[]): { shop: (string | null)[]; deck: str
     shop.push(deck[slot] ?? null);
   }
   return { shop, deck: deck.slice(SHOP_SLOTS) };
+}
+
+/** Replaces one bought slot from the top of the deck; no reshuffle, null if empty. */
+function refillShopSlot(game: GameState, slot: number): GameState {
+  const [head, ...rest] = game.deck;
+  const shop = [...game.shop];
+  shop[slot] = head ?? null;
+  return { ...game, shop, deck: head === undefined ? game.deck : rest };
+}
+
+/** The Energy a Monster would pay for a Shop card, after Alien Metabolism. */
+export function effectiveCardCost(
+  game: GameState,
+  seat: number,
+  cardId: string,
+  pack: ContentPack,
+): number | null {
+  const card = cardDefinition(pack, cardId);
+  if (card === undefined) {
+    return null;
+  }
+  return Math.max(0, card.cost + passiveAmount(game, seat, pack, "costDelta"));
 }
 
 function shuffle<T>(items: readonly T[], rng: Rng): T[] {
