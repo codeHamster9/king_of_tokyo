@@ -730,6 +730,31 @@ function applyCardEffects(
       case "costDelta":
       case "damageReduction":
       case "attacksHitAll":
+      case "damageBonus":
+      case "healBonus":
+      case "noYieldDamage":
+      case "rerollFaces":
+      case "energyBank":
+        break;
+      // v2.1 data: authored and validated now, resolved by the trigger engine.
+      case "trigger":
+      case "activated":
+      case "token":
+      case "special":
+      case "damageAttackable":
+      case "damageNeighbours":
+      case "damageAttacker":
+      case "damageRollHearts":
+      case "preventDamage":
+      case "changeDie":
+      case "rerollOtherDie":
+      case "peekDeck":
+      case "refundKeep":
+      case "takeTokyo":
+      case "forceYield":
+      case "healOther":
+      case "gainVpPerEnergy":
+      case "buyRevealed":
         break;
     }
   }
@@ -795,6 +820,30 @@ function effectAmount(effect: CardEffect): number {
       return effect.amount;
     case "othersLoseHalfEnergy":
     case "attacksHitAll":
+      return 0;
+    case "trigger":
+    case "activated":
+    case "token":
+    case "special":
+    case "damageBonus":
+    case "healBonus":
+    case "noYieldDamage":
+    case "damageAttackable":
+    case "damageNeighbours":
+    case "damageAttacker":
+    case "damageRollHearts":
+    case "preventDamage":
+    case "changeDie":
+    case "rerollFaces":
+    case "rerollOtherDie":
+    case "peekDeck":
+    case "refundKeep":
+    case "takeTokyo":
+    case "forceYield":
+    case "energyBank":
+    case "healOther":
+    case "gainVpPerEnergy":
+    case "buyRevealed":
       return 0;
   }
 }
