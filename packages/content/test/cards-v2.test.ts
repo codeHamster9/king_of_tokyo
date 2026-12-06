@@ -114,6 +114,7 @@ function decide(
   game: GameState,
   response: DecisionResponse = "accept",
   answer?: DecisionAnswer,
+  rng: Rng = fixedRng,
 ): GameState {
   const decision = (game.pendingDecisions ?? [])[0];
   if (decision === undefined) {
@@ -129,7 +130,7 @@ function decide(
       ...(answer === undefined ? {} : { answer }),
     },
     PACK,
-    fixedRng,
+    rng,
   );
 }
 
@@ -691,6 +692,45 @@ describe("v2.1 cards resolve", () => {
   it("Frenzy queues an extra turn", () => {
     const after = buy(shopping(["card.frenzy"]));
     expect(after.extraTurns).toEqual([{ seat: 0, dicePenalty: 0 }]);
+  });
+
+  it("Psychic Probe rerolls another Monster's die and discards itself on a Heart", () => {
+    let kept = withMonster(game(3), 1, { keeps: ["card.psychic-probe"] });
+    kept = roll(kept, ["smash", "1", "1", "1", "1", "1"]);
+    kept = commit(kept);
+    kept = decide(kept, "accept", { dieIndex: 0 }, scripted(["1"]));
+    expect(monster(kept, 1).keeps).toEqual(["card.psychic-probe"]);
+
+    let heart = withMonster(game(3), 1, { keeps: ["card.psychic-probe"] });
+    heart = roll(heart, ["smash", "1", "1", "1", "1", "1"]);
+    heart = commit(heart);
+    heart = decide(heart, "accept", { dieIndex: 0 }, scripted(["heart"]));
+    expect(heart.dice[0]).toBe("heart");
+    expect(monster(heart, 1).keeps).toEqual([]);
+    expect(heart.discard).toContain("card.psychic-probe");
+  });
+
+  it("Mimic uses a copied discard-on-use Keep and discards itself", () => {
+    let state = withMonster(game(3), 1, { keeps: ["card.plot-twist"] });
+    state = withMonster(state, 0, { keeps: ["card.mimic"], energy: 10 });
+    state = {
+      ...state,
+      phase: "awaitingRoll",
+      dice: ["heart", "1", "1", "1", "1", "1"],
+      rollsUsed: 1,
+    };
+    state = withMonster(state, 0, { mimic: { cardId: "card.plot-twist", seat: 1 } });
+    state = step(
+      state,
+      { type: "activate", seat: 0, cardId: "card.plot-twist", dieIndex: 0, face: "energy" },
+      PACK,
+      fixedRng,
+    );
+    expect(state.dice[0]).toBe("energy");
+    expect(monster(state, 0).keeps).toEqual([]);
+    expect(monster(state, 0).mimic).toBeUndefined();
+    expect(state.discard).toContain("card.mimic");
+    expect(monster(state, 1).keeps).toEqual(["card.plot-twist"]);
   });
 
   it("Mimic copies another Monster's Keep after a Decision", () => {

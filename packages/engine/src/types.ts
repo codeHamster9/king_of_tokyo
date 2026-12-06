@@ -145,7 +145,12 @@ export type CardEffect =
     }
   | { readonly type: "changeDie"; readonly anyResult: boolean; readonly to?: Face }
   | { readonly type: "rerollFaces"; readonly faces: readonly Face[] }
-  | { readonly type: "rerollOtherDie" }
+  /**
+   * Psychic Probe: reroll another Monster's die. When `discardOn` matches the
+   * new face, the card that supplied the effect is discarded (a Mimic copy
+   * discards the Mimic card itself).
+   */
+  | { readonly type: "rerollOtherDie"; readonly discardOn?: Face }
   | { readonly type: "peekDeck"; readonly count: number }
   | { readonly type: "refundKeep" }
   | { readonly type: "takeTokyo" }

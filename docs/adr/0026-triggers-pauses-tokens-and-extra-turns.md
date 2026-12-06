@@ -59,5 +59,8 @@ Kinds are `yield`, `choice`, `mimic`, and `extraTurn` (a `reaction` kind is rese
 
 - Camouflage rolls after Armor Plating and its Hearts prevent Life before the loss; `damaged` listeners then see the Life actually lost.
 - `anyTime` activations are legal on the owner's own Turn only. Cross-turn reaction windows are IDA-34's work; the state they need (Shields, pending pauses) already exists.
-- Psychic Probe's first clause resolves; its "discard this card if you roll a Heart" clause remains inert until content can name that condition.
+- Psychic Probe's first clause resolves; a Heart on the die it rerolls discards
+  the card (`rerollOtherDie.discardOn`).
+- A Mimic copy of a discard-on-use Keep can be activated. The Mimic card itself
+  is discarded, because the copy is a duplicate "as if it had just been bought".
 - A forced Bay-to-City move is not an Attack and fires no `yield` or `attack` trigger (ADR-0025).

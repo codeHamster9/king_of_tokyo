@@ -71,6 +71,14 @@ describe("Content contract", () => {
     expect(() => validateContentPack(broken)).toThrow(/unknown effect primitive "explode"/);
   });
 
+  it("rejects a card with no effects", () => {
+    const empty = {
+      ...pack,
+      cards: [{ id: "fixture.empty", cost: 1, kind: "discard", effects: [] }],
+    } as ContentPack;
+    expect(() => validateContentPack(empty)).toThrow(/has no implementation/);
+  });
+
   it("rejects a negative card cost or a malformed amount", () => {
     const negativeCost = {
       ...pack,

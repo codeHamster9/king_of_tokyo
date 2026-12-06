@@ -640,7 +640,7 @@ export const BASE_V2 = {
           type: "trigger",
           on: "otherRoll",
           choice: { kind: "targetDie", optional: true },
-          effects: [{ type: "rerollOtherDie" }],
+          effects: [{ type: "rerollOtherDie", discardOn: "heart" }],
         },
       ],
     },

@@ -636,7 +636,7 @@ const EXPECTED_CARDS = [
         type: "trigger",
         on: "otherRoll",
         choice: { kind: "targetDie", optional: true },
-        effects: [{ type: "rerollOtherDie" }],
+        effects: [{ type: "rerollOtherDie", discardOn: "heart" }],
       },
     ],
   },
@@ -999,6 +999,15 @@ describe("base-v2 trigger and special metadata", () => {
 });
 
 describe("base-v2 validation failures", () => {
+  it("rejects a card with no implementation", () => {
+    const broken = brokenPack((cards) =>
+      cards.map((card, index) => (index === 0 ? { ...card, effects: [] } : card)),
+    );
+    expect(() => validateContentPack(broken)).toThrow(
+      /Card "card.apartment-building" has no implementation: its effects list is empty/,
+    );
+  });
+
   it("rejects an unknown effect primitive with a clear message", () => {
     const broken = brokenPack((cards) =>
       cards.map((card, index) =>

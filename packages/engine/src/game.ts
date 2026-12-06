@@ -1959,9 +1959,20 @@ function applyEffect(
       if (index === undefined || game.dice[index] === undefined) {
         return game;
       }
+      const face = rollFace(rng);
       const dice = [...game.dice];
-      dice[index] = rollFace(rng);
-      return { ...game, dice };
+      dice[index] = face;
+      const rolled = { ...game, dice };
+      // Psychic Probe: a reroll that lands on the named face discards the card
+      // that supplied the ability (ADR-0026).
+      if (
+        effect.discardOn !== undefined &&
+        face === effect.discardOn &&
+        context.cardId !== undefined
+      ) {
+        return discardSourceCard(rolled, seat, context.cardId, pack);
+      }
+      return rolled;
     }
     case "peekDeck": {
       const cardId = game.deck[0];
@@ -2291,10 +2302,6 @@ function activate(
   if (activated.timing === "buying" && game.phase !== "buying") {
     return game;
   }
-  if (!owned && activated.discardWhenUsed === true) {
-    // A copy has no physical card to discard; do not spend the Mimic itself.
-    return game;
-  }
   if (activated.oncePerTurn === true && (game.usedThisTurn ?? []).includes(command.cardId)) {
     return game;
   }
@@ -2334,12 +2341,10 @@ function activate(
     },
   });
 
-  if (activated.discardWhenUsed === true && owned) {
-    next = updateMonster(next, seat, (current) => ({
-      ...current,
-      keeps: current.keeps.filter((cardId) => cardId !== command.cardId),
-    }));
-    next = { ...next, discard: [...next.discard, command.cardId] };
+  if (activated.discardWhenUsed === true) {
+    // The physical card leaves play. A Mimic copy has no card of its own, so the
+    // Mimic card is the duplicate that is discarded (ADR-0026).
+    next = discardSourceCard(next, seat, command.cardId, pack);
   }
   const lastStanding = finishIfLastStanding(next);
   if (lastStanding !== null) {
@@ -2656,6 +2661,43 @@ export function throwsPerTurn(game: GameState, seat: number, pack: ContentPack):
 /** The response the server applies when a Decision's clock fires. */
 export function defaultResponse(decision: PendingDecision): DecisionResponse {
   return decision.default;
+}
+
+/**
+ * Removes the card that supplied a one-shot effect. An owned card goes to the
+ * discard pile; a Mimic copy discards the Mimic card itself, because the Mimic
+ * "counts as a duplicate of that card as if it had just been bought" and the
+ * duplicate is the physical card in play (ADR-0026).
+ */
+function discardSourceCard(
+  game: GameState,
+  seat: number,
+  cardId: string,
+  pack: ContentPack,
+): GameState {
+  const monster = monsterAt(game, seat);
+  if (monster.keeps.includes(cardId)) {
+    const cleared = updateMonster(game, seat, (current) => ({
+      ...current,
+      keeps: current.keeps.filter((id) => id !== cardId),
+      ...(isMimicCard(pack, cardId) ? { mimic: undefined } : {}),
+      ...(current.energyBank?.cardId === cardId ? { energyBank: undefined } : {}),
+    }));
+    return { ...cleared, discard: [...cleared.discard, cardId] };
+  }
+  if (!isLiveMimic(game, monster, cardId)) {
+    return game;
+  }
+  const mimicCard = monster.keeps.find((id) => isMimicCard(pack, id));
+  if (mimicCard === undefined) {
+    return game;
+  }
+  const cleared = updateMonster(game, seat, (current) => ({
+    ...current,
+    keeps: current.keeps.filter((id) => id !== mimicCard),
+    mimic: undefined,
+  }));
+  return { ...cleared, discard: [...cleared.discard, mimicCard] };
 }
 
 function discardKeeps(game: GameState, seat: number): GameState {

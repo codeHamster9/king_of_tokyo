@@ -297,7 +297,7 @@ const CARDS: readonly CardDefinition[] = [
         type: "trigger",
         on: "otherRoll",
         choice: { kind: "targetDie", optional: true },
-        effects: [{ type: "rerollOtherDie" }],
+        effects: [{ type: "rerollOtherDie", discardOn: "heart" }],
       },
     ],
   },
@@ -819,8 +819,20 @@ describe("other-roll reactions", () => {
     game = decide(game, "accept", { dieIndex: 0 }, scriptedRng("1"));
     expect(game.dice[0]).toBe("1");
     expect(game.phase).toBe("buying");
+    expect(monster(game, 1).keeps).toEqual(["card.psychic-probe"]);
     // Five 1s score 3, then the empty City entry adds 1.
     expect(monster(game, 0).vp).toBe(4);
+  });
+
+  it("discards Psychic Probe when its reroll lands on a Heart", () => {
+    let game = withMonster(newGame(), 1, { keeps: ["card.psychic-probe"] });
+    game = { ...game, phase: "awaitingRoll", dice: [] };
+    game = roll(game, ["smash", "1", "1", "1", "1", "1"]);
+    game = step(game, { type: "commitRoll", seat: game.turn.seat }, content, scriptedRng());
+    game = decide(game, "accept", { dieIndex: 2 }, scriptedRng("heart"));
+    expect(game.dice[2]).toBe("heart");
+    expect(monster(game, 1).keeps).toEqual([]);
+    expect(game.discard).toContain("card.psychic-probe");
   });
 
   it("rejects an illegal target without consuming the pause", () => {
@@ -979,6 +991,24 @@ describe("special primitives", () => {
     game = withMonster(game, 0, { mimic: { cardId: "card.herd-culler", seat: 1 } });
     game = activate(game, "card.herd-culler", { dieIndex: 0 });
     expect(game.dice[0]).toBe("1");
+  });
+
+  it("Mimic can use a copied discard-on-use Keep and discards itself", () => {
+    let game = withMonster(newGame(3), 1, { keeps: ["card.plot-twist"] });
+    game = withMonster(game, 0, { keeps: ["card.mimic"], energy: 10 });
+    game = {
+      ...game,
+      phase: "awaitingRoll",
+      dice: ["heart", "1", "1", "1", "1", "1"],
+      rollsUsed: 1,
+    };
+    game = withMonster(game, 0, { mimic: { cardId: "card.plot-twist", seat: 1 } });
+    game = activate(game, "card.plot-twist", { dieIndex: 0, face: "energy" });
+    expect(game.dice[0]).toBe("energy");
+    expect(monster(game, 0).keeps).toEqual([]);
+    expect(monster(game, 0).mimic).toBeUndefined();
+    expect(game.discard).toContain("card.mimic");
+    expect(monster(game, 1).keeps).toEqual(["card.plot-twist"]);
   });
 
   it("Mimic may spend 1 Energy at the start of a turn to move its token", () => {
