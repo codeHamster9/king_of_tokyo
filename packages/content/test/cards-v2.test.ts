@@ -1,4 +1,13 @@
-import type { ContentPack, Face, GameSeat, GameState, MonsterState, Rng } from "@kot/engine";
+import type {
+  ContentPack,
+  DecisionAnswer,
+  DecisionResponse,
+  Face,
+  GameSeat,
+  GameState,
+  MonsterState,
+  Rng,
+} from "@kot/engine";
 import { createGame, diceCount, step, throwsPerTurn } from "@kot/engine";
 import { describe, expect, it } from "vitest";
 import { BASE_V2 } from "../src/index.js";
@@ -101,6 +110,33 @@ function answer(game: GameState, seat: number, choice: "stay" | "leave"): GameSt
   );
 }
 
+function decide(
+  game: GameState,
+  response: DecisionResponse = "accept",
+  answer?: DecisionAnswer,
+): GameState {
+  const decision = (game.pendingDecisions ?? [])[0];
+  if (decision === undefined) {
+    throw new Error("no pending Decision");
+  }
+  return step(
+    game,
+    {
+      type: "answerDecision",
+      seat: decision.seat,
+      decisionId: decision.id,
+      response,
+      ...(answer === undefined ? {} : { answer }),
+    },
+    PACK,
+    fixedRng,
+  );
+}
+
+function rollReady(game: GameState): GameState {
+  return { ...game, phase: "awaitingRoll", rollsUsed: 0, dice: [], shop: [null, null, null] };
+}
+
 function scripted(faces: readonly Face[]): Rng {
   let index = 0;
   return {
@@ -124,29 +160,6 @@ function conserved(game: GameState): void {
   const shop = game.shop.filter((card) => card !== null).length;
   expect(game.deck.length + shop + game.discard.length + kept).toBe(66);
 }
-
-function effectTypes(cardId: string): Set<string> {
-  const card = PACK.cards.find((candidate) => candidate.id === cardId);
-  if (card === undefined) {
-    throw new Error(`missing card "${cardId}"`);
-  }
-  const found = new Set<string>();
-  const visit = (effects: typeof card.effects): void => {
-    for (const effect of effects) {
-      found.add(effect.type);
-      if (effect.type === "trigger" || effect.type === "activated") {
-        visit(effect.effects);
-      }
-    }
-  };
-  visit(card.effects);
-  return found;
-}
-
-const INERT = PACK.cards.filter((card) => {
-  const types = effectTypes(card.id);
-  return ["trigger", "activated", "token", "special"].some((type) => types.has(type));
-});
 
 describe("v2.0 Discard cards", () => {
   it("Apartment Building scores 3 Victory Points", () => {
@@ -547,126 +560,166 @@ describe("the full base-v2 Shop", () => {
   });
 });
 
-describe("v2.1 cards stay inert", () => {
-  it.each(INERT.map((card) => [card.id, card.kind] as const))(
-    "%s is bought but does nothing yet",
-    (cardId, kind) => {
-      const base = shopping([cardId], game(), 30);
-      let prepared = withMonster(base, 0, { life: 5 });
-      prepared = withMonster(prepared, 1, { place: "city" });
-      const before = prepared;
+describe("v2.1 cards resolve", () => {
+  const V21_CARDS = [
+    "card.frenzy",
+    "card.acid-attack",
+    "card.alpha-monster",
+    "card.burrowing",
+    "card.camouflage",
+    "card.complete-destruction",
+    "card.dedicated-news-team",
+    "card.eater-of-the-dead",
+    "card.energy-hoarder",
+    "card.fire-breathing",
+    "card.freeze-time",
+    "card.friend-of-children",
+    "card.gourmet",
+    "card.healing-ray",
+    "card.herbivore",
+    "card.herd-culler",
+    "card.it-has-a-child",
+    "card.made-in-a-lab",
+    "card.metamorph",
+    "card.mimic",
+    "card.omnivore",
+    "card.opportunist",
+    "card.parasitic-tentacles",
+    "card.plot-twist",
+    "card.poison-quills",
+    "card.poison-spit",
+    "card.psychic-probe",
+    "card.rapid-healing",
+    "card.rooting-for-the-underdog",
+    "card.shrink-ray",
+    "card.smoke-cloud",
+    "card.solar-powered",
+    "card.stretchy",
+    "card.energy-drink",
+    "card.urbavore",
+    "card.were-only-making-it-stronger",
+    "card.wings",
+  ] as const;
 
-      const after = buy(prepared);
-
-      if (kind === "keep") {
-        expect(monster(after, 0).keeps).toEqual([cardId]);
-        expect(after.discard).not.toContain(cardId);
-      } else {
-        expect(monster(after, 0).keeps).toEqual([]);
-        expect(after.discard).toContain(cardId);
+  it("is exactly the set of cards carrying v2.1 primitives", () => {
+    const carries = (cardId: string): boolean => {
+      const card = PACK.cards.find((candidate) => candidate.id === cardId);
+      if (card === undefined) {
+        return false;
       }
-      expect(monster(after, 0).energy).toBe(
-        30 - (PACK.cards.find((c) => c.id === cardId)?.cost ?? 0),
-      );
-      for (const seat of [1, 2]) {
-        expect(monster(after, seat)).toEqual(monster(before, seat));
-      }
-      expect(monster(after, 0).vp).toBe(0);
-      expect(monster(after, 0).life).toBe(5);
-      expect(monster(after, 0).maxLife).toBe(10);
-      expect(after.prompt).toBeNull();
-      expect(after.decisions).toEqual([]);
-      expect(after.phase).toBe("buying");
-      expect(after.turn.seat).toBe(0);
-      conserved(after);
-    },
-  );
-
-  it("does not resolve Burrowing's yield trigger", () => {
-    let base = buy(shopping(["card.burrowing"], game(3)));
-    base = { ...base, phase: "awaitingRoll", rollsUsed: 0, dice: [], shop: [null, null, null] };
-    base = withMonster(base, 0, { place: "city" });
-    base = withMonster(base, 1, { place: "outside" });
-    base = { ...base, turn: { seat: 1, number: 2 } };
-
-    let after = commit(roll(base, ["smash", "1", "1", "1", "1", "1"]));
-    after = answer(after, 0, "leave");
-
-    expect(monster(after, 0).life).toBe(9);
-    expect(monster(after, 1).life).toBe(10);
+      const visit = (effects: readonly { type: string; effects?: unknown }[]): boolean =>
+        effects.some(
+          (effect) =>
+            effect.type === "trigger" ||
+            effect.type === "activated" ||
+            effect.type === "token" ||
+            effect.type === "special" ||
+            visit((effect.effects ?? []) as readonly { type: string; effects?: unknown }[]),
+        );
+      return visit(card.effects);
+    };
+    const actual = PACK.cards.filter((card) => carries(card.id)).map((card) => card.id);
+    expect(actual.sort()).toEqual([...V21_CARDS].sort());
+    expect(actual).toHaveLength(37);
   });
 
-  it("does not resolve Urbavore's start-of-turn trigger", () => {
-    let base = buy(shopping(["card.urbavore"], game(3)));
-    base = withMonster(base, 0, { place: "city" });
-    for (const seat of [0, 1, 2]) {
-      base = { ...base, phase: "buying" };
-      base = endTurn(base, seat);
-    }
-
-    expect(monster(base, 0).vp).toBe(2);
+  it("Dedicated News Team scores on its own purchase", () => {
+    const after = buy(shopping(["card.dedicated-news-team"]));
+    expect(monster(after, 0).vp).toBe(1);
   });
 
-  it("does not resolve a start-of-turn trigger", () => {
-    let base = buy(shopping(["card.acid-attack"], game(2)));
-    base = { ...base, phase: "buying" };
-    base = endTurn(base, 0);
-    base = { ...base, phase: "buying" };
-    base = endTurn(base, 1);
-
-    expect(monster(base, 1).life).toBe(10);
+  it("Friend of Children gains 1 extra Energy per gain event", () => {
+    let base = buy(shopping(["card.friend-of-children"]));
+    base = rollReady(base);
+    base = commit(roll(base, ["energy", "energy", "1", "1", "1", "1"]));
+    expect(monster(base, 0).energy).toBe(30 - 3 + 3);
   });
 
-  it("does not resolve an on-attack trigger", () => {
+  it("Alpha Monster scores on an Attack", () => {
     let base = buy(shopping(["card.alpha-monster"]));
-    base = { ...base, phase: "awaitingRoll", rollsUsed: 0, dice: [], shop: [null, null, null] };
+    base = rollReady(base);
     base = withMonster(base, 1, { place: "city" });
-
-    const after = commit(roll(base, ["smash", "1", "1", "1", "heart", "energy"]));
-
-    expect(monster(after, 0).vp).toBe(1);
+    base = commit(roll(base, ["smash", "1", "1", "2", "heart", "energy"]));
+    expect(monster(base, 0).vp).toBe(1);
   });
 
-  it("does not resolve an end-of-turn trigger", () => {
-    let base = buy(shopping(["card.rooting-for-the-underdog"], game(2)));
-    base = { ...base, phase: "buying" };
-    const after = endTurn(base, 0);
-    expect(monster(after, 0).vp).toBe(0);
-  });
-
-  it("does not resolve a roll-pattern trigger", () => {
+  it("Gourmet adds 2 VP to 1-1-1", () => {
     let base = buy(shopping(["card.gourmet"]));
-    base = { ...base, phase: "awaitingRoll", rollsUsed: 0, dice: [], shop: [null, null, null] };
-    base = withMonster(base, 1, { place: "city" });
-
-    const after = commit(roll(base, ["1", "1", "1", "heart", "energy", "smash"]));
-    expect(monster(after, 0).vp).toBe(1);
+    base = rollReady(base);
+    base = commit(roll(base, ["1", "1", "1", "heart", "energy", "smash"]));
+    expect(monster(base, 0).vp).toBe(4);
   });
 
-  it("does not resolve a damage trigger", () => {
-    let base = buy(shopping(["card.camouflage"], game(3)));
-    base = { ...base, phase: "awaitingRoll", rollsUsed: 0, dice: [], shop: [null, null, null] };
-    base = { ...base, turn: { seat: 1, number: 2 } };
-    base = withMonster(base, 0, { place: "city" });
+  it("Poison Spit and Shrink Ray put counters on damaged Monsters", () => {
+    let poison = buy(shopping(["card.poison-spit"]));
+    poison = rollReady(poison);
+    poison = withMonster(poison, 1, { place: "city" });
+    poison = commit(roll(poison, ["smash", "1", "1", "1", "1", "1"]));
+    expect(monster(poison, 1).tokens?.poison).toBe(1);
 
-    const after = commit(roll(base, ["smash", "smash", "1", "1", "1", "1"]));
-    expect(monster(after, 0).life).toBe(8);
+    let shrink = buy(shopping(["card.shrink-ray"]));
+    shrink = rollReady(shrink);
+    shrink = withMonster(shrink, 1, { place: "city" });
+    shrink = commit(roll(shrink, ["smash", "1", "1", "1", "1", "1"]));
+    expect(monster(shrink, 1).tokens?.shrink).toBe(1);
+    expect(diceCount(shrink, 1, PACK)).toBe(5);
   });
 
-  it("does not revive or keep cards on death", () => {
-    let base = buy(shopping(["card.it-has-a-child"], game(3)));
-    base = withMonster(base, 0, { life: 2, keeps: ["card.it-has-a-child"] });
-
-    const after = buy({ ...base, shop: ["card.jet-fighters", null, null], deck: [] });
-
-    expect(monster(after, 0).eliminated).toBe(true);
-    expect(monster(after, 0).life).toBe(0);
-    expect(monster(after, 0).keeps).toEqual([]);
+  it("Smoke Cloud starts with three charges", () => {
+    const after = buy(shopping(["card.smoke-cloud"]));
+    expect(monster(after, 0).tokens?.smoke).toBe(3);
+    expect(monster(after, 0).keeps).toContain("card.smoke-cloud");
   });
 
-  it("does not grant an extra turn", () => {
-    const after = buy(shopping(["card.frenzy"], game(3)));
-    expect(after.turn.seat).toBe(0);
-    expect(after.phase).toBe("buying");
+  it("It Has a Child revives instead of eliminating", () => {
+    let base = withMonster(game(3), 0, {
+      life: 1,
+      vp: 7,
+      energy: 4,
+      place: "city",
+      keeps: ["card.it-has-a-child"],
+    });
+    base = { ...base, turn: { seat: 1, number: 2 }, phase: "awaitingRoll", dice: [] };
+    base = commit(roll(base, ["smash", "smash", "1", "1", "1", "1"]));
+    expect(monster(base, 0).eliminated).toBe(false);
+    expect(monster(base, 0).life).toBe(10);
+    expect(monster(base, 0).vp).toBe(0);
+    expect(monster(base, 0).energy).toBe(4);
+    expect(base.discard).toContain("card.it-has-a-child");
+  });
+
+  it("Frenzy queues an extra turn", () => {
+    const after = buy(shopping(["card.frenzy"]));
+    expect(after.extraTurns).toEqual([{ seat: 0, dicePenalty: 0 }]);
+  });
+
+  it("Mimic copies another Monster's Keep after a Decision", () => {
+    let base = withMonster(game(3), 1, { keeps: ["card.spiked-tail"] });
+    base = shopping(["card.mimic"], base, 20);
+    base = buy(base);
+    expect(base.pendingDecisions?.[0]?.kind).toBe("mimic");
+    base = decide(base, "accept", { cardId: "card.spiked-tail" });
+    expect(monster(base, 0).mimic).toEqual({ cardId: "card.spiked-tail", seat: 1 });
+  });
+
+  it("Parasitic Tentacles buys another Monster's Keep", () => {
+    let base = withMonster(game(3), 1, { keeps: ["card.even-bigger"] });
+    base = withMonster(base, 0, { keeps: ["card.parasitic-tentacles"], energy: 10 });
+    base = { ...base, phase: "buying" };
+    base = step(
+      base,
+      {
+        type: "activate",
+        seat: 0,
+        cardId: "card.parasitic-tentacles",
+        targetSeat: 1,
+        keepCardId: "card.even-bigger",
+      },
+      PACK,
+      fixedRng,
+    );
+    expect(monster(base, 0).keeps).toContain("card.even-bigger");
+    expect(monster(base, 1).keeps).toEqual([]);
+    expect(monster(base, 1).energy).toBe(4);
   });
 });

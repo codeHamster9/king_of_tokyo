@@ -92,6 +92,7 @@ that adopts v2. No runtime dual-version support ships.
 - **ADR-0023** — decisions are generic, concurrent, and pause resolution; extends ADR-0012 and keeps ADR-0019's `you`-only personalization.
 - **ADR-0024** — trigger effects are typed data; supersedes ADR-0017.
 - **ADR-0025** — documented readings for ambiguous base rules.
+- **ADR-0026** — trigger order, pauses, tokens, and extra turns.
 
 No open design questions.
 
