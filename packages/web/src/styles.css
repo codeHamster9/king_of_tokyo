@@ -325,6 +325,36 @@ h2 {
   top: 0.75rem;
 }
 
+.activations {
+  margin-top: 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.activation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+}
+
+.activation:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.activation label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
 .tokyo {
   grid-area: tokyo;
   background: var(--panel);

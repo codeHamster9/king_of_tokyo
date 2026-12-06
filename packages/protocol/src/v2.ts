@@ -47,7 +47,12 @@ export type Seat = z.infer<typeof seatSchema>;
 export const roomCodeSchema = z.string().length(6);
 export type RoomCode = z.infer<typeof roomCodeSchema>;
 
-export const contentPackSchema = z.literal(CONTENT_PACK);
+/**
+ * The pack id a Room was created with. `base-v2` is the only pack production
+ * serves, but `HubOptions.contentPack` accepts a fixture, so the wire must not
+ * reject a non-`base-v2` id (docs/protocol.md § Snapshot).
+ */
+export const contentPackSchema = z.string().min(1);
 export type ContentPack = z.infer<typeof contentPackSchema>;
 
 const expectedVersion = { expectedVersion: versionSchema } as const;
@@ -253,6 +258,35 @@ export type AnswerDecisionCommand = z.infer<typeof answerDecisionSchema>;
  * Commands
  * ------------------------------------------------------------------ */
 
+/**
+ * Use an activated Keep the caller owns (or is Mimicking) on their own Turn.
+ * The payload is the same choice fields a Decision answer carries, because an
+ * activation can need a target, die, amount, Keep, or buy confirmation:
+ *
+ * - Healing Ray: `targetSeat` + `amount` (2 Energy per Life, no overheal)
+ * - Herd Culler / Plot Twist / Stretchy: `dieIndex` (+ `face` for any result)
+ * - Made in a Lab: no payload to look, `buy: true` to buy the peeked card
+ * - Parasitic Tentacles: `targetSeat` + `keepCardId`
+ */
+export const activateCommandSchema = z.object({
+  ...expectedVersion,
+  type: z.literal("activate"),
+  cardId: cardIdSchema,
+  /** targetMonster / Parasitic Tentacles: the chosen opponent. */
+  targetSeat: seatSchema.optional(),
+  /** targetDie: index into `dice`. */
+  dieIndex: z.number().int().nonnegative().optional(),
+  /** changeDie: the face to set when the ability allows any result. */
+  face: faceSchema.optional(),
+  /** healOther: Life chosen by the healer. */
+  amount: z.number().int().nonnegative().optional(),
+  /** Parasitic Tentacles: the Keep bought from `targetSeat`. */
+  keepCardId: cardIdSchema.optional(),
+  /** Made in a Lab: buy the peeked card instead of only looking. */
+  buy: z.boolean().optional(),
+});
+export type ActivateCommand = z.infer<typeof activateCommandSchema>;
+
 export const commandSchema = z.discriminatedUnion("type", [
   z.object({ ...expectedVersion, type: z.literal("claimMonster"), monsterId: monsterIdSchema }),
   z.object({ ...expectedVersion, type: z.literal("releaseMonster") }),
@@ -278,6 +312,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({ ...expectedVersion, type: z.literal("sweep") }),
   z.object({ ...expectedVersion, type: z.literal("endTurn") }),
   answerDecisionSchema,
+  activateCommandSchema,
 ]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandType = Command["type"];

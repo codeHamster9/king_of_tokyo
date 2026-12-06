@@ -48,7 +48,9 @@ export function buildSnapshot(
   return {
     version: room.version,
     serverTime,
-    contentPack: CONTENT_PACK,
+    // The pack the Game was actually created with (a fixture in tests), with
+    // the production id as the lobby fallback.
+    contentPack: room.game?.contentPack ?? CONTENT_PACK,
     room: buildRoomView(room),
     game: game === null ? null : buildGameView(game, room, serverTime, options),
     you: buildYouView(room, game, viewerSeat),

@@ -76,7 +76,7 @@ function authorize(room: Room, seat: number, command: Command, pack: ContentPack
   if (ROOM_COMMANDS.has(command.type)) {
     return authorizeRoom(room, seat, command, pack);
   }
-  return authorizeGame(room, seat, command);
+  return authorizeGame(room, seat, command, pack);
 }
 
 function authorizeRoom(
@@ -146,7 +146,12 @@ function authorizeStart(room: Room, seat: number): Denial | null {
   return null;
 }
 
-function authorizeGame(room: Room, seat: number, command: Command): Denial | null {
+function authorizeGame(
+  room: Room,
+  seat: number,
+  command: Command,
+  pack: ContentPack,
+): Denial | null {
   const game = room.game;
   if (room.phase !== "playing" || game === null || game.phase === "ended") {
     return deny("illegal_phase", "no Game is running");
@@ -184,9 +189,55 @@ function authorizeGame(room: Room, seat: number, command: Command): Denial | nul
       return game.phase === "buying"
         ? null
         : deny("illegal_phase", "the Game is not in the buy step");
+    case "activate":
+      return authorizeActivate(game, seat, command.cardId, pack);
     default:
       return deny("unknown_command", `"${command.type}" is not a Game Command`);
   }
+}
+
+/**
+ * Activated Keeps are legal on their owner's own Turn when the card is in their
+ * Keeps (or Mimicked), the timing allows the current phase, and they can pay.
+ * The engine re-checks every one of these; this is the wire-level denial that
+ * keeps an obviously illegal activation out of `step`.
+ */
+function authorizeActivate(
+  game: GameState,
+  seat: number,
+  cardId: string,
+  pack: ContentPack,
+): Denial | null {
+  const monster = game.monsters.find((candidate) => candidate.seat === seat);
+  if (monster === undefined || monster.eliminated) {
+    return deny("illegal_phase", "your Monster is not in play");
+  }
+  // A Mimic copy is activated as if it were the copied Keep.
+  const owned =
+    monster.keeps.includes(cardId) ||
+    (monster.mimic !== undefined && monster.mimic.cardId === cardId);
+  if (!owned) {
+    return deny("illegal_phase", "you do not hold that activated card");
+  }
+  const definition = pack.cards.find((card) => card.id === cardId);
+  if (definition === undefined) {
+    return deny("unknown_command", `unknown card "${cardId}"`);
+  }
+  const activated = definition.effects.find((effect) => effect.type === "activated");
+  const parasitic = definition.effects.some(
+    (effect) => effect.type === "special" && effect.special === "parasiticTentacles",
+  );
+  if (activated === undefined && !parasitic) {
+    return deny("unknown_command", `"${cardId}" has no activated ability`);
+  }
+  if (activated?.type === "activated" && activated.timing === "buying" && game.phase !== "buying") {
+    return deny("illegal_phase", "that card is activated only while buying");
+  }
+  const cost = activated?.type === "activated" ? (activated.cost?.energy ?? 0) : 0;
+  if (monster.energy < cost) {
+    return deny("illegal_purchase", "not enough Energy to activate that card");
+  }
+  return null;
 }
 
 function applyRoomCommand(
@@ -317,14 +368,21 @@ export function applyDecisionTimeout(
  * Monster, revoke the token, and pass Host clockwise (ADR-0011, ADR-0013).
  * Returns false if the Operator reconnected or the Seat was already reused.
  */
-export function applyAbandon(room: Room, seat: number, token: string): boolean {
+export function applyAbandon(
+  room: Room,
+  seat: number,
+  token: string,
+  context: ApplyContext,
+): boolean {
   const record = room.seats[seat];
   if (record === undefined || record.token !== token || seatIsConnected(record)) {
     return false;
   }
 
   if (room.game !== null) {
-    commitGame(room, eliminateMonster(room.game, seat));
+    // The Abandon passes the Turn through the normal start-of-turn path, so it
+    // needs the same pack/RNG as every other transition.
+    commitGame(room, eliminateMonster(room.game, seat, context.contentPack, context.rng));
   }
 
   room.revokedTokens.add(token);
@@ -358,6 +416,18 @@ function translate(command: Command, seat: number): EngineCommand {
         decisionId: command.decisionId,
         response: command.response,
         ...(command.answer === undefined ? {} : { answer: engineAnswer(command.answer) }),
+      };
+    case "activate":
+      return {
+        type: "activate",
+        seat,
+        cardId: command.cardId,
+        ...(command.targetSeat === undefined ? {} : { targetSeat: command.targetSeat }),
+        ...(command.dieIndex === undefined ? {} : { dieIndex: command.dieIndex }),
+        ...(command.face === undefined ? {} : { face: command.face }),
+        ...(command.amount === undefined ? {} : { amount: command.amount }),
+        ...(command.keepCardId === undefined ? {} : { keepCardId: command.keepCardId }),
+        ...(command.buy === undefined ? {} : { buy: command.buy }),
       };
     case "buy":
       return {
@@ -398,6 +468,8 @@ function unchangedError(command: Command): { code: ErrorCode; message: string } 
       return { code: "illegal_purchase", message: "that purchase is not legal" };
     case "answerDecision":
       return { code: "unknown_decision", message: "that Decision is no longer open" };
+    case "activate":
+      return { code: "illegal_phase", message: "that activation is not legal now" };
     default:
       return { code: "illegal_phase", message: "that Command is not legal now" };
   }

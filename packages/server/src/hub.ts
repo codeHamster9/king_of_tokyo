@@ -294,7 +294,7 @@ export class RoomHub {
         return;
       }
       case "abandon": {
-        if (!applyAbandon(room, event.seat, event.token)) {
+        if (!applyAbandon(room, event.seat, event.token, this.contextFor(room))) {
           return;
         }
         this.policy.reconcile(room, now);

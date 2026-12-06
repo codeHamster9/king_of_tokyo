@@ -444,11 +444,23 @@ function recordElimination(game: GameState, seat: number): GameState {
  * standing Monster crowns immediately. It Has a Child does not save an Abandon:
  * the Operator left the table.
  */
-export function eliminateMonster(game: GameState, seat: number): GameState {
+export function eliminateMonster(
+  game: GameState,
+  seat: number,
+  pack?: ContentPack,
+  rng: Rng = noRollRng,
+): GameState {
   const monster = monsterAt(game, seat);
   if (game.result !== null || monster.eliminated) {
     return game;
   }
+
+  // An Abandon passes the Turn like any other end of Turn. Start-of-turn
+  // triggers, the Mimic offer, and the Duel reward need the same pack/RNG the
+  // normal path injects, but another Seat's pending Decisions must survive the
+  // Turn reset rather than being silently cleared.
+  const keptPending = (game.pendingDecisions ?? []).filter((decision) => decision.seat !== seat);
+  const keptYields = (game.decisions ?? []).filter((decision) => decision.seat !== seat);
 
   let next = updateMonster(game, seat, (current) => ({
     ...current,
@@ -491,7 +503,23 @@ export function eliminateMonster(game: GameState, seat: number): GameState {
     return lastStanding;
   }
 
-  return next.turn.seat === seat ? advanceTurn(next) : next;
+  if (next.turn.seat !== seat) {
+    return next;
+  }
+  let advanced = advanceTurn(next, pack, rng);
+  if (advanced.result === null && (keptPending.length > 0 || keptYields.length > 0)) {
+    advanced = {
+      ...advanced,
+      phase: "awaitingYield",
+      decisions: [...(advanced.decisions ?? []), ...keptYields],
+      pendingDecisions: [...(advanced.pendingDecisions ?? []), ...keptPending],
+      prompt: projectPrompt([...(advanced.decisions ?? []), ...keptYields]),
+    };
+    if (pack !== undefined) {
+      advanced = settle(advanced, pack, rng);
+    }
+  }
+  return advanced;
 }
 
 /** Passes the Turn clockwise, starts an extra turn, or crowns the winner. */
@@ -903,7 +931,14 @@ function resolveRoll(game: GameState, pack: ContentPack, rng: Rng): GameState {
   next = fireTriggerEvent(next, pack, rng, "rollPattern", roller.seat, { dice: game.dice });
 
   const attack = smash > 0 ? smash + attackBonus(next, roller.seat, pack) : 0;
+  /** Monsters that have actually lost Life to this Attack. */
   const wounded: { seat: number; lost: number }[] = [];
+  /**
+   * Jets defenders whose Wound waits for their Yield answer. They have not lost
+   * Life yet, so `attack` listeners (Poison Spit, Shrink Ray) must not see them;
+   * they still owe a Yield Decision with the would-be Wound.
+   */
+  const deferred: { seat: number; lost: number }[] = [];
   const tokyoOccupied = next.monsters.some(
     (monster) => !monster.eliminated && (monster.place === "city" || monster.place === "bay"),
   );
@@ -922,11 +957,15 @@ function resolveRoll(game: GameState, pack: ContentPack, rng: Rng): GameState {
       if (hasKeptEffect(next, target.seat, pack, "noYieldDamage")) {
         const dealt = damageAfterReduction(next, target.seat, attack, pack);
         if (dealt > 0) {
-          wounded.push({ seat: target.seat, lost: dealt });
+          deferred.push({ seat: target.seat, lost: dealt });
         }
         continue;
       }
-      const wound = damageMonster(next, target.seat, attack, pack, rng, roller.seat);
+      const wound = damageMonster(next, target.seat, attack, pack, rng, roller.seat, {
+        // The Attack may open a Yield set; closing the Bay before the defenders
+        // answer would move a surviving Bay defender and misreport its Place.
+        deferBayClosure: true,
+      });
       next = wound.game;
       if (wound.wounded && !monsterAt(next, target.seat).eliminated) {
         wounded.push({ seat: target.seat, lost: wound.lost });
@@ -934,27 +973,28 @@ function resolveRoll(game: GameState, pack: ContentPack, rng: Rng): GameState {
     }
   }
 
-  // Wounds are one batch; Bay closes after the batch if it shrank the table.
-  next = applyBayClosure(next);
-
   const lastStanding = finishIfLastStanding(next);
   if (lastStanding !== null) {
     return lastStanding;
   }
 
   // Attack reactions see the targets that actually lost Life (Poison, Shrink).
+  // Jets defenders have not lost Life yet and are deliberately excluded.
   if (attack > 0) {
     next = fireTriggerEvent(next, pack, rng, "attack", roller.seat, {
       attacked: wounded.map((wound) => wound.seat),
     });
   }
 
-  // Every living Monster wounded in Tokyo answers; City and Bay may both be hit.
+  // Every living Monster wounded in Tokyo answers; City and Bay may both be
+  // hit. A Jets defender's Wound is still pending, so it answers too even
+  // though it has not lost Life.
+  const pendingWounds = [...wounded, ...deferred];
   const defenders = clockwiseFrom(next, roller.seat).filter(
     (monster) =>
       !monster.eliminated &&
       (monster.place === "city" || monster.place === "bay") &&
-      wounded.some((wound) => wound.seat === monster.seat),
+      pendingWounds.some((wound) => wound.seat === monster.seat),
   );
   if (defenders.length > 0) {
     const decisions: Decision[] = defenders.map((defender) => ({
@@ -962,7 +1002,7 @@ function resolveRoll(game: GameState, pack: ContentPack, rng: Rng): GameState {
       seat: defender.seat,
       kind: "yield",
       attack,
-      wounds: wounded.find((wound) => wound.seat === defender.seat)?.lost ?? 0,
+      wounds: pendingWounds.find((wound) => wound.seat === defender.seat)?.lost ?? 0,
       place: defender.place === "bay" ? "bay" : "city",
       attacker: roller.seat,
     }));
@@ -975,6 +1015,11 @@ function resolveRoll(game: GameState, pack: ContentPack, rng: Rng): GameState {
       yieldVacated: [],
     };
   }
+
+  // Wounds are one batch. With no Yield set open, Bay closes immediately; when
+  // Decisions are pending, `resolveYields` closes it after the set, before
+  // entry (ADR-0025), so a surviving Bay defender's payload keeps place=bay.
+  next = applyBayClosure(next);
 
   // Entry needs an empty Tokyo; a defender who stayed (even unharmed) blocks it.
   const tokyoStillOccupied = next.monsters.some(
@@ -1012,7 +1057,7 @@ function damageMonster(
   pack: ContentPack,
   rng: Rng,
   source: number,
-  options?: { readonly reduced?: boolean },
+  options?: { readonly reduced?: boolean; readonly deferBayClosure?: boolean },
 ): DamageResult {
   const monster = monsterAt(game, seat);
   if (monster.eliminated || amount <= 0 || (game.shields ?? []).includes(seat)) {
@@ -1025,7 +1070,7 @@ function damageMonster(
     return { game, wounded: false, lost: 0 };
   }
   const lost = Math.min(monster.life, dealt);
-  const next = applyDamageLife(game, seat, dealt, pack, rng, source);
+  const next = applyDamageLife(game, seat, dealt, pack, rng, source, options);
   return { game: next, wounded: true, lost };
 }
 
@@ -1080,6 +1125,7 @@ function applyDamageLife(
   pack: ContentPack,
   rng: Rng,
   source: number,
+  options?: { readonly deferBayClosure?: boolean },
 ): GameState {
   const monster = monsterAt(game, seat);
   if (monster.eliminated || amount <= 0) {
@@ -1107,11 +1153,16 @@ function applyDamageLife(
     place: "outside" as const,
   }));
   next = fireTriggerEvent(next, pack, rng, "death", seat, {});
-  return resolveDeath(next, seat, pack);
+  return resolveDeath(next, seat, pack, options);
 }
 
 /** It Has a Child returns a dead Monster; otherwise it is eliminated for good. */
-function resolveDeath(game: GameState, seat: number, pack: ContentPack): GameState {
+function resolveDeath(
+  game: GameState,
+  seat: number,
+  pack: ContentPack,
+  options?: { readonly deferBayClosure?: boolean },
+): GameState {
   const monster = monsterAt(game, seat);
   const hasAChild = monster.keeps.some((cardId) =>
     (cardDefinition(pack, cardId)?.effects ?? []).some(
@@ -1148,7 +1199,11 @@ function resolveDeath(game: GameState, seat: number, pack: ContentPack): GameSta
   }));
   next = recordElimination(next, seat);
   next = discardKeeps(next, seat);
-  next = applyBayClosure(next);
+  // An Attack batch defers closure so any surviving Bay defender still answers
+  // in the Bay; every other elimination closes immediately (ADR-0025).
+  if (options?.deferBayClosure !== true) {
+    next = applyBayClosure(next);
+  }
   return dropSeatPauses(next, seat);
 }
 
@@ -2325,6 +2380,16 @@ function activate(
     return game;
   }
   if (!activationHasChoice(game, seat, activated.choice?.kind, command)) {
+    return game;
+  }
+  // Healing Ray collects the target and the amount together (ADR-0025). A
+  // target-only activation would otherwise reach `healOther` with no amount and
+  // silently do nothing, so treating it as illegal is the honest answer.
+  const needsAmount = activated.effects.some((effect) => effect.type === "healOther");
+  if (
+    needsAmount &&
+    (command.amount === undefined || !Number.isInteger(command.amount) || command.amount <= 0)
+  ) {
     return game;
   }
   const needsFace = activated.effects.some(

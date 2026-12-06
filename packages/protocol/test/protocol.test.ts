@@ -334,6 +334,47 @@ describe("decisions", () => {
     expect(commandSchema.safeParse({ ...accept, answer: { seat: 99 } }).success).toBe(false);
   });
 
+  it("activates an owned Keep with the choice payload the card needs", () => {
+    const healingRay = {
+      expectedVersion: 4,
+      type: "activate" as const,
+      cardId: "card.healing-ray",
+      targetSeat: 1,
+      amount: 3,
+    };
+    expect(commandSchema.parse(healingRay)).toEqual(healingRay);
+
+    const plotTwist = {
+      expectedVersion: 4,
+      type: "activate" as const,
+      cardId: "card.plot-twist",
+      dieIndex: 2,
+      face: "smash" as const,
+    };
+    expect(commandSchema.parse(plotTwist)).toEqual(plotTwist);
+
+    const parasitic = {
+      expectedVersion: 4,
+      type: "activate" as const,
+      cardId: "card.parasitic-tentacles",
+      targetSeat: 1,
+      keepCardId: "card.armor-plating",
+    };
+    expect(commandSchema.parse(parasitic)).toEqual(parasitic);
+
+    const madeInALab = {
+      expectedVersion: 4,
+      type: "activate" as const,
+      cardId: "card.made-in-a-lab",
+      buy: true,
+    };
+    expect(commandSchema.parse(madeInALab)).toEqual(madeInALab);
+
+    expect(commandSchema.safeParse({ ...healingRay, targetSeat: 99 }).success).toBe(false);
+    expect(commandSchema.safeParse({ ...healingRay, amount: -1 }).success).toBe(false);
+    expect(commandSchema.safeParse({ ...plotTwist, face: "star" }).success).toBe(false);
+  });
+
   it("carries the optional Battery Monster Energy load on buy", () => {
     const bare = { expectedVersion: 3, type: "buy" as const, slot: 1 as const };
     const loaded = { ...bare, energy: 2 };
@@ -453,7 +494,8 @@ describe("personalization and redaction", () => {
     expect(stripped.game?.monsters[0]?.tokens).toEqual({ poison: 1, shrink: 2, smoke: 3 });
   });
 
-  it("pins the v2 content pack literal", () => {
-    expect(snapshotSchema.safeParse({ ...snapshot, contentPack: "base-v1" }).success).toBe(false);
+  it("accepts the pack id the Room was created with, not only base-v2", () => {
+    expect(snapshotSchema.safeParse({ ...snapshot, contentPack: "fixture-v1" }).success).toBe(true);
+    expect(snapshotSchema.safeParse({ ...snapshot, contentPack: "" }).success).toBe(false);
   });
 });

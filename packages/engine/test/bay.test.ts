@@ -245,22 +245,36 @@ describe("Bay closure", () => {
     expect(game.decisions).toEqual([]);
   });
 
-  it("closes after an Attack kills a Monster, before the surviving defender decides", () => {
+  it("keeps a surviving Bay defender's Wound in the Bay until the Yield set resolves", () => {
     let game = newGame(5);
     game = withMonster(game, 1, { place: "city", life: 1 });
     game = withMonster(game, 2, { place: "bay" });
     game = commit(roll(game, ["smash", "heart", "heart", "energy", "energy", "energy"]));
 
     expect(monster(game, 1).eliminated).toBe(true);
-    // City is free, so the displaced Bay occupant moves there and still Yields.
-    expect(monster(game, 2).place).toBe("city");
+    // The Bay closer wins: the Wound was taken in the Bay, so the Decision must
+    // say Bay even though the Bay no longer exists once the set resolves.
+    expect(monster(game, 2).place).toBe("bay");
     expect(game.decisions?.map((decision) => decision.seat)).toEqual([2]);
-    expect(game.decisions?.[0]?.place).toBe("city");
+    expect(game.decisions?.[0]?.place).toBe("bay");
     expect(game.phase).toBe("awaitingYield");
 
     game = answer(game, 2, "leave");
     expect(monster(game, 0).place).toBe("city");
     expect(monster(game, 2).place).toBe("outside");
+  });
+
+  it("closes the Bay after the set and before entry when the defender stays", () => {
+    let game = newGame(5);
+    game = withMonster(game, 1, { place: "city", life: 1 });
+    game = withMonster(game, 2, { place: "bay" });
+    game = commit(roll(game, ["smash", "heart", "heart", "energy", "energy", "energy"]));
+
+    game = answer(game, 2, "stay");
+
+    expect(monster(game, 2).place).toBe("city");
+    expect(monster(game, 0).place).toBe("outside");
+    expect(game.monsters.every((candidate) => candidate.place !== "bay")).toBe(true);
   });
 });
 
@@ -364,17 +378,19 @@ describe("Tokyo entry at 5–6 players", () => {
     expect(game.monsters.every((candidate) => candidate.place !== "bay")).toBe(true);
   });
 
-  it("closes the Bay before the survivor answers when the City defender dies", () => {
+  it("answers the Bay survivor in the Bay, then closes it when the City defender dies", () => {
     let game = withMonster(newGame(5), 1, { place: "city", life: 1 });
     game = withMonster(game, 2, { place: "bay" });
     game = commit(roll(game, ["smash", "heart", "heart", "energy", "energy", "energy"]));
     expect(monster(game, 1).eliminated).toBe(true);
-    expect(monster(game, 2).place).toBe("city");
+    // The Wound was taken in the Bay, so the Decision keeps that Place.
+    expect(monster(game, 2).place).toBe("bay");
     expect(game.decisions?.map((decision) => decision.seat)).toEqual([2]);
-    expect(game.decisions?.[0]?.place).toBe("city");
+    expect(game.decisions?.[0]?.place).toBe("bay");
 
     game = answer(game, 2, "stay");
 
+    // Closure happens after the set, before entry: the survivor moves to City.
     expect(monster(game, 2).place).toBe("city");
     expect(monster(game, 0).place).toBe("outside");
   });

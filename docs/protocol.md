@@ -222,6 +222,16 @@ type Command = { expectedVersion: number } & (
       response: DecisionResponse; // stay | leave | accept | pass
       answer?: DecisionAnswer;    // target Seat, die, Keep, amount, or card
     }
+  | {
+      type: "activate";
+      cardId: string;
+      targetSeat?: number;   // Healing Ray, Parasitic Tentacles
+      dieIndex?: number;     // Herd Culler, Plot Twist, Stretchy
+      face?: Face;           // any-result die changes
+      amount?: number;       // Healing Ray's Life
+      keepCardId?: string;   // Parasitic Tentacles' purchased Keep
+      buy?: boolean;         // Made in a Lab
+    }
 );
 
 type ServerMessage =
@@ -231,13 +241,15 @@ type ServerMessage =
 
 `expectedVersion` and `stale_version` work exactly as in v1: a mismatch returns the current Snapshot and mutates nothing, and every accepted Command or clock event bumps `version` and broadcasts a full, personalized Snapshot. `answerDecision` replaces `answerPrompt`; a Decision's `id` identifies which pause is being answered, `response` must be one of its advertised responses, and `answer` carries the chosen target, die, Keep, card, or amount for a v2.1 choice.
 
+`activate` uses an activated Keep the sender owns (or is Mimicking) on their own Turn. The server authorizes the Seat, the card's presence, its `buying`/`anyTime` timing, and the Energy cost before the engine applies the same checks. The payload is the ability's immediate choice: Healing Ray sends `targetSeat` **and** `amount`, Herd Culler/Plot Twist/Stretchy send `dieIndex` (plus `face` where any result is allowed), Made in a Lab sends `buy`, and Parasitic Tentacles sends `targetSeat` + `keepCardId`. A malformed or unaffordable activation changes nothing and returns an error.
+
 ### Snapshot
 
 ```ts
 interface Snapshot {
   version: number;
   serverTime: string;            // ISO 8601
-  contentPack: "base-v2";
+  contentPack: string;           // "base-v2" in production; a fixture pack is allowed
   room: RoomView;
   game: GameView | null;
   you: YouView;
@@ -301,7 +313,12 @@ interface YouView {
 }
 
 interface PrivateView {
-  peekedCardIds: string[];       // cards this Operator has peeked; never sent to others
+  /**
+   * Cards this Operator has peeked; never sent to others. Peeks are one card
+   * at a time per activation (the engine keeps the top card on the deck), so
+   * this list holds zero or one id; it resets when the Turn changes.
+   */
+  peekedCardIds: string[];
 }
 ```
 
@@ -374,7 +391,7 @@ Clocks are per Decision class (v2-plan lock 16):
 
 The server runs one timer per Decision. A timeout re-checks that the Decision is still pending, applies its documented default through the same versioned engine path as an answer, bumps `version` once, and broadcasts once. A pending Decision removed by an earlier answer or timeout is never applied twice. A `choice` only applies on `accept` with a valid target; `pass` applies no effect.
 
-The web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands.
+The web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands. Whether a defender holds Jets is display-only copy in the browser (the same kind of lookup as a card name): the engine owns `noYieldDamage`, and the Snapshot already carries the conditional `wounds` value, so no extra wire field is needed.
 
 Room rules differ from the v1 section only in size: `startGame` needs 2–6 occupied Seats (every Seat claimed and Ready), and Rooms hold six Seats. A seventh join is `room_full`; `kick` stays lobby-only and `buy` may carry the Battery Monster's `energy` load.
 

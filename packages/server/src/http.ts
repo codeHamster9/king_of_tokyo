@@ -30,7 +30,7 @@ export function registerHttpRoutes(app: FastifyInstance, hub: RoomHub, options: 
 
 /**
  * Serves the client and falls back to `index.html` for `/` and `/r/:code/*`, so
- * the SPA can render "Room not found" instead of a raw 404 (v1-screens.md).
+ * the SPA can render "Room not found" instead of a raw 404 (v2-screens.md).
  */
 export async function registerSpa(app: FastifyInstance, webRoot?: string | null): Promise<void> {
   const root = webRoot === undefined ? defaultWebRoot : webRoot;

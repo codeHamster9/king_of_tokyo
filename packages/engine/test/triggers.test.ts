@@ -662,6 +662,39 @@ describe("attack triggers", () => {
     expect(monster(game, 1).life).toBe(8);
   });
 
+  it("Poison Spit and Shrink Ray skip a Jets defender whose Wound is deferred", () => {
+    let game = withMonster(newGame(3), 0, {
+      keeps: ["card.poison-spit", "card.shrink-ray"],
+    });
+    game = withMonster(game, 1, { place: "city", keeps: ["keep.jets"] });
+    game = commit(roll(game, ["smash", "1", "1", "1", "1", "1"]));
+
+    // No Life was lost yet, so the attack trigger must not token the defender.
+    expect(monster(game, 1).life).toBe(10);
+    expect(monster(game, 1).tokens?.poison ?? 0).toBe(0);
+    expect(monster(game, 1).tokens?.shrink ?? 0).toBe(0);
+    // It still owes the Yield Decision with the deferred Wound.
+    expect(game.decisions?.map((decision) => decision.seat)).toEqual([1]);
+    expect(game.decisions?.[0]?.wounds).toBe(1);
+
+    // Staying takes the Wound; the tokens were never applied to an untouched
+    // defender before the answer.
+    game = step(
+      game,
+      {
+        type: "answerDecision",
+        seat: 1,
+        decisionId: game.decisions?.[0]?.id ?? "",
+        response: "stay",
+      },
+      content,
+      fixedRng,
+    );
+    expect(monster(game, 1).life).toBe(9);
+    expect(monster(game, 1).tokens?.poison ?? 0).toBe(0);
+    expect(monster(game, 1).tokens?.shrink ?? 0).toBe(0);
+  });
+
   it("Shrink Ray takes one die per counter from the target", () => {
     let game = withMonster(newGame(3), 0, { keeps: ["card.shrink-ray"] });
     game = withMonster(game, 1, { place: "city" });
@@ -1256,6 +1289,22 @@ describe("activated cards", () => {
     expect(monster(game, 1).life).toBe(8);
     expect(monster(game, 1).energy).toBe(4);
     expect(monster(game, 0).energy).toBe(6);
+  });
+
+  it("Healing Ray needs the amount too, cannot overheal, and charges the target", () => {
+    let game = withMonster(newGame(), 0, { keeps: ["card.healing-ray"], energy: 0 });
+    game = withMonster(game, 1, { life: 8, maxLife: 10, energy: 3 });
+    game = { ...game, phase: "buying" };
+
+    // A target with no amount is illegal rather than a silent no-op.
+    expect(activate(game, "card.healing-ray", { targetSeat: 1 })).toBe(game);
+
+    // Asking for 5 caps at the 2 missing Life, so no over-heal.
+    game = activate(game, "card.healing-ray", { targetSeat: 1, amount: 5 });
+    expect(monster(game, 1).life).toBe(10);
+    // Target pays only what it has: 3 Energy, not 4.
+    expect(monster(game, 1).energy).toBe(0);
+    expect(monster(game, 0).energy).toBe(3);
   });
 
   it("Rapid Healing pays 2 Energy to heal 1", () => {

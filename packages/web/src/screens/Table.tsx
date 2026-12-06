@@ -10,6 +10,7 @@ import {
   shopTypeLabel,
 } from "../display";
 import type { CommandBody } from "../store";
+import { ActivatePanel } from "./Activate";
 import { DecisionBanner, DecisionModal } from "./Decisions";
 
 export interface TableProps {
@@ -27,11 +28,11 @@ const PHASE_LABELS: Record<GameView["phase"], string> = {
   buying: "Buying",
 };
 
-/** Tokyo Bay only exists at 5–6 players; it is hidden at 2–4 (v2-plan lock 18). */
+/** Tokyo Bay only exists while 5–6 Monsters are alive (v2-plan lock 18, ADR-0025). */
 export const BAY_MIN_PLAYERS = 5;
 
-export function bayVisible(players: number): boolean {
-  return players >= BAY_MIN_PLAYERS;
+export function bayVisible(monsters: readonly MonsterView[]): boolean {
+  return monsters.filter((monster) => !monster.eliminated).length >= BAY_MIN_PLAYERS;
 }
 
 /**
@@ -80,7 +81,7 @@ function GameTable({
   const peekedCardIds = [...new Set(you.private.peekedCardIds)];
   const extraTurnFor = (seat: number) => game.extraTurns.find((grant) => grant.seat === seat);
 
-  const bay = bayVisible(game.monsters.length);
+  const bay = bayVisible(game.monsters);
   const cityMonster = tokyoOccupant(game, "city");
   const bayMonster = bay ? tokyoOccupant(game, "bay") : null;
 
@@ -184,6 +185,20 @@ function GameTable({
               isYou
             />
           )}
+          <ActivatePanel
+            monster={ownMonster ?? null}
+            monsters={game.monsters}
+            dice={game.dice}
+            phase={game.phase}
+            canAct={
+              !disabled &&
+              you.isYourTurn &&
+              game.phase !== "awaitingYield" &&
+              decisions.length === 0
+            }
+            disabled={disabled}
+            onCommand={onCommand}
+          />
         </section>
 
         <section className="tokyo" aria-label="Tokyo" data-testid="tokyo-region">

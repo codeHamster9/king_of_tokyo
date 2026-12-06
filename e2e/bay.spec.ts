@@ -292,13 +292,17 @@ async function playToCrown(players: readonly Player[]): Promise<Milestones> {
       lastBaySeat = bay.seat;
     }
 
-    // Step 3: the first elimination drops the table to four living Monsters,
-    // and the Bay closes in the same Snapshot that removes the fifth.
-    if (!milestones.bayClosure && living.length === 4 && boards.some((board) => board.eliminated)) {
-      await expect(observer.page.getByTestId("tokyo-bay")).toHaveAttribute(
-        "data-occupied",
-        "false",
-      );
+    // Step 3: the first elimination drops the table to four living Monsters.
+    // If the Attack wounded a surviving Bay defender, the closer waits for that
+    // Yield set, so only claim closure once no board is in the Bay (ADR-0025).
+    if (
+      !milestones.bayClosure &&
+      living.length === 4 &&
+      boards.some((board) => board.eliminated) &&
+      !boards.some((board) => board.place === "bay")
+    ) {
+      // The Bay node is gone, not merely unoccupied, at four living Monsters.
+      await expect(observer.page.getByTestId("tokyo-bay")).toHaveCount(0);
       await expect(observer.page.locator('[data-testid^="board-"][data-place="bay"]')).toHaveCount(
         0,
       );
