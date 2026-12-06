@@ -4,6 +4,7 @@ import type {
   CardEffect,
   Command,
   ContentPack,
+  Decision,
   Face,
   GameSeat,
   GameState,
@@ -12,6 +13,7 @@ import type {
   Rng,
   Standing,
   YieldPrompt,
+  YieldResponse,
 } from "./types.js";
 
 const BASE_DICE = 6;
@@ -65,6 +67,8 @@ export function createGame(seats: readonly GameSeat[], pack: ContentPack, rng: R
     dice: [],
     rollsUsed: 0,
     prompt: null,
+    decisions: [],
+    yieldLeaves: [],
     shop: shop.shop,
     deck: shop.deck,
     discard: [],
@@ -82,6 +86,8 @@ export function step(game: GameState, command: Command, pack: ContentPack, rng: 
       return commitRoll(game, command, pack);
     case "answerPrompt":
       return answerPrompt(game, command);
+    case "answerDecision":
+      return answerDecision(game, command);
     case "endTurn":
       return endTurn(game, command);
     case "buy":
@@ -222,6 +228,7 @@ function buy(
     next = applyCardEffects(next, buyer.seat, definition.effects, pack);
     next = { ...next, discard: [...next.discard, cardId] };
   }
+  next = applyBayClosure(next);
 
   const lastStanding = finishIfLastStanding(next);
   if (lastStanding !== null) {
@@ -296,7 +303,7 @@ function recordElimination(game: GameState, seat: number): GameState {
 /**
  * Eliminates a Monster outside the dice (policy Abandon). The outcome is the
  * same as reaching 0 Life Points: out of the Game, keeps discarded, Tokyo
- * emptied. A Prompt it owned disappears, an active Turn passes, and the last
+ * emptied. A Decision it owned disappears, an active Turn passes, and the last
  * standing Monster crowns immediately.
  */
 export function eliminateMonster(game: GameState, seat: number): GameState {
@@ -313,9 +320,21 @@ export function eliminateMonster(game: GameState, seat: number): GameState {
   }));
   next = recordElimination(next, seat);
   next = discardKeeps(next, seat);
+  next = applyBayClosure(next);
 
-  if (next.prompt?.seat === seat) {
-    next = { ...next, phase: "buying", prompt: null };
+  const decisions = next.decisions ?? [];
+  if (decisions.some((decision) => decision.seat === seat)) {
+    // An Abandon is not a Wound: drop that Decision, keep the other defenders'.
+    const remaining = decisions.filter((decision) => decision.seat !== seat);
+    next = {
+      ...next,
+      phase: remaining.length > 0 ? "awaitingYield" : "buying",
+      prompt: remaining[0] ?? null,
+      decisions: remaining,
+      yieldLeaves: remaining.length > 0 ? (next.yieldLeaves ?? []) : [],
+    };
+  } else if (next.prompt?.seat === seat) {
+    next = { ...next, phase: "buying", prompt: null, decisions: [], yieldLeaves: [] };
   }
 
   const lastStanding = finishIfLastStanding(next);
@@ -341,6 +360,8 @@ function advanceTurn(game: GameState): GameState {
     dice: [],
     rollsUsed: 0,
     prompt: null,
+    decisions: [],
+    yieldLeaves: [],
   };
 
   // Starting a Turn in Tokyo scores; a Duel grants 1 Energy instead of 2 VP.
@@ -389,7 +410,88 @@ function answerPrompt(
     return game;
   }
 
-  if (command.choice === "stay") {
+  // v1 states built outside the engine may carry only `prompt`.
+  if (game.decisions === undefined || game.decisions.length === 0) {
+    return answerLegacyPrompt(game, prompt, command.choice);
+  }
+  return answerYield(game, prompt.id, command.choice);
+}
+
+function answerDecision(
+  game: GameState,
+  command: {
+    readonly type: "answerDecision";
+    readonly seat?: number;
+    readonly decisionId: string;
+    readonly response: YieldResponse;
+  },
+): GameState {
+  return answerYield(game, command.decisionId, command.response, command.seat);
+}
+
+/**
+ * Records one Yield response. Choices collect until the last Decision answers,
+ * then the batch resolves as a set (ADR-0023, ADR-0025): both defenders leave
+ * means the attacker enters City; one leaves means it takes that vacated Place.
+ */
+function answerYield(
+  game: GameState,
+  decisionId: string,
+  response: YieldResponse,
+  seat?: number,
+): GameState {
+  if (game.phase !== "awaitingYield" || game.result !== null) {
+    return game;
+  }
+  const decisions = game.decisions ?? [];
+  const decision = decisions.find((candidate) => candidate.id === decisionId);
+  if (decision === undefined || (seat !== undefined && seat !== decision.seat)) {
+    return game;
+  }
+
+  let next = game;
+  if (response === "leave") {
+    next = { ...next, yieldLeaves: [...(next.yieldLeaves ?? []), decision.seat] };
+  }
+
+  const remaining = decisions.filter((candidate) => candidate.id !== decisionId);
+  if (remaining.length > 0) {
+    return { ...next, decisions: remaining, prompt: remaining[0] ?? null };
+  }
+  return resolveYields(next);
+}
+
+/** Resolves a completed Yield batch, then lets the attacker enter last. */
+function resolveYields(game: GameState): GameState {
+  const leaves = game.yieldLeaves ?? [];
+  // The leavers still stand in their original Places, so pick the target first.
+  let target: Place | null = null;
+  if (leaves.length >= 2) {
+    target = "city";
+  } else if (leaves.length === 1) {
+    const leaver = leaves[0];
+    target = leaver !== undefined && monsterAt(game, leaver).place === "bay" ? "bay" : "city";
+  }
+
+  let next = game;
+  for (const seat of leaves) {
+    next = updateMonster(next, seat, (monster) => ({ ...monster, place: "outside" }));
+  }
+
+  const attacker = monsterAt(next, game.turn.seat);
+  if (target !== null && attacker.place === "outside" && !attacker.eliminated) {
+    next = grantEntry(next, attacker.seat, target);
+  }
+  return { ...next, phase: "buying", prompt: null, decisions: [], yieldLeaves: [] };
+}
+
+/** Answers a hand-built v1 state that has a Prompt but no v2 Decisions. */
+function answerLegacyPrompt(
+  game: GameState,
+  prompt: YieldPrompt,
+  choice: YieldResponse,
+): GameState {
+  if (choice === "stay") {
     return { ...game, phase: "buying", prompt: null };
   }
 
@@ -456,31 +558,43 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
     }
   }
 
+  // Wounds are one batch; Bay closes after the batch if it shrank the table.
+  next = applyBayClosure(next);
+
   const lastStanding = finishIfLastStanding(next);
   if (lastStanding !== null) {
     return lastStanding;
   }
 
-  // Yield is decided by a living Monster in Tokyo after its Wounds.
-  const defender = clockwiseFrom(next, roller.seat).find(
+  // Every living Monster wounded in Tokyo answers; City and Bay may both be hit.
+  const defenders = clockwiseFrom(next, roller.seat).filter(
     (monster) =>
       !monster.eliminated &&
       (monster.place === "city" || monster.place === "bay") &&
       wounded.some((wound) => wound.seat === monster.seat),
   );
-  if (defender !== undefined) {
-    const wounds = wounded.find((wound) => wound.seat === defender.seat)?.lost ?? 0;
-    const prompt: YieldPrompt = {
+  if (defenders.length > 0) {
+    const decisions: Decision[] = defenders.map((defender) => ({
       id: `yield-${next.turn.number}-${defender.seat}`,
       seat: defender.seat,
       kind: "yield",
       attack: smash,
-      wounds,
+      wounds: wounded.find((wound) => wound.seat === defender.seat)?.lost ?? 0,
+    }));
+    return {
+      ...next,
+      phase: "awaitingYield",
+      prompt: decisions[0] ?? null,
+      decisions,
+      yieldLeaves: [],
     };
-    return { ...next, phase: "awaitingYield", prompt };
   }
 
-  if (smash > 0 && rollerPlace === "outside") {
+  // Entry needs an empty Tokyo; a defender who stayed (even unharmed) blocks it.
+  const tokyoStillOccupied = next.monsters.some(
+    (monster) => !monster.eliminated && (monster.place === "city" || monster.place === "bay"),
+  );
+  if (smash > 0 && rollerPlace === "outside" && !tokyoStillOccupied) {
     next = enterTokyo(next, roller.seat);
   }
   return { ...next, phase: "buying", prompt: null };
@@ -695,6 +809,38 @@ function isOtherSideOfTokyo(roller: Place, target: Place): boolean {
   return target === "outside";
 }
 
+function livingCount(game: GameState): number {
+  return game.monsters.filter((monster) => !monster.eliminated).length;
+}
+
+/** Bay exists only while 5–6 Monsters remain (ADR-0025). */
+function bayIsOpen(game: GameState): boolean {
+  return livingCount(game) >= 5;
+}
+
+/**
+ * ADR-0025: with 4 or fewer Monsters left the Bay is gone. A displaced occupant
+ * moves to a free City, otherwise Outside. The move is not an Attack: it grants
+ * no entry reward and offers no Decision. Applies at the elimination itself,
+ * even when the eliminated Monster was not taking its Turn.
+ */
+function applyBayClosure(game: GameState): GameState {
+  if (bayIsOpen(game)) {
+    return game;
+  }
+  const occupant = game.monsters.find((monster) => !monster.eliminated && monster.place === "bay");
+  if (occupant === undefined) {
+    return game;
+  }
+  const cityTaken = game.monsters.some(
+    (monster) => !monster.eliminated && monster.place === "city",
+  );
+  return updateMonster(game, occupant.seat, (monster) => ({
+    ...monster,
+    place: cityTaken ? "outside" : "city",
+  }));
+}
+
 function clockwiseFrom(game: GameState, seat: number): MonsterState[] {
   const ordered = [...game.monsters].sort((left, right) => left.seat - right.seat);
   const index = ordered.findIndex((monster) => monster.seat === seat);
@@ -702,6 +848,17 @@ function clockwiseFrom(game: GameState, seat: number): MonsterState[] {
     return ordered;
   }
   return [...ordered.slice(index + 1), ...ordered.slice(0, index + 1)];
+}
+
+/** Moves an Outside Monster into Tokyo and grants the entry reward. */
+function grantEntry(game: GameState, seat: number, place: Place): GameState {
+  const duel = game.monsters.length === 2;
+  return updateMonster(game, seat, (current) => ({
+    ...current,
+    place,
+    vp: current.vp + (duel ? 0 : 1),
+    energy: current.energy + (duel ? 1 : 0),
+  }));
 }
 
 /** Entry is only through an Attack, and only the attacker enters. */
@@ -716,17 +873,12 @@ function enterTokyo(game: GameState, seat: number): GameState {
   const bayTaken = game.monsters.some(
     (candidate) => !candidate.eliminated && candidate.place === "bay",
   );
-  const place: Place | null = !cityTaken ? "city" : !bayTaken ? "bay" : null;
+  // City first, then Bay; Bay only exists while 5–6 Monsters remain.
+  const place: Place | null = !cityTaken ? "city" : bayIsOpen(game) && !bayTaken ? "bay" : null;
   if (place === null) {
     return game;
   }
-  const duel = game.monsters.length === 2;
-  return updateMonster(game, seat, (current) => ({
-    ...current,
-    place,
-    vp: current.vp + (duel ? 0 : 1),
-    energy: current.energy + (duel ? 1 : 0),
-  }));
+  return grantEntry(game, seat, place);
 }
 
 function finishIfLastStanding(game: GameState): GameState | null {
@@ -742,6 +894,8 @@ function crown(game: GameState, winnerSeat: number | null): GameState {
     ...game,
     phase: "ended",
     prompt: null,
+    decisions: [],
+    yieldLeaves: [],
     result: { winnerSeat, standings: standings(game, winnerSeat) },
   };
 }
@@ -836,8 +990,8 @@ function shuffle<T>(items: readonly T[], rng: Rng): T[] {
 }
 
 function validateSeats(seats: readonly GameSeat[]): void {
-  if (seats.length < 2 || seats.length > 4) {
-    throw new Error(`a Game needs 2–4 Seats, got ${seats.length}`);
+  if (seats.length < 2 || seats.length > 6) {
+    throw new Error(`a Game needs 2–6 Seats, got ${seats.length}`);
   }
   const seen = new Set<number>();
   for (const { seat, monsterId } of seats) {

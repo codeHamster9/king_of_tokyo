@@ -90,6 +90,8 @@ export interface TurnState {
   readonly number: number;
 }
 
+export type YieldResponse = "stay" | "leave";
+
 export interface YieldPrompt {
   readonly id: string;
   readonly seat: number;
@@ -99,6 +101,12 @@ export interface YieldPrompt {
   /** Life Points the defender actually lost to that Attack. */
   readonly wounds: number;
 }
+
+/**
+ * A pending v2 Decision (ADR-0023). v2.0 knows only Yield; the payload matches
+ * the v1 Prompt because the protocol adds the deadline and response set.
+ */
+export type Decision = YieldPrompt;
 
 export interface Standing {
   readonly seat: number;
@@ -128,8 +136,19 @@ export interface GameState {
   /** Empty before the first throw; then one face per die. */
   readonly dice: readonly Face[];
   readonly rollsUsed: number;
-  /** v1 has at most one Prompt, always a Yield. */
+  /** v1 has at most one Prompt, always a Yield, in a 2–4 player Game. */
   readonly prompt: YieldPrompt | null;
+  /**
+   * v2: every pending Decision in clockwise order from the attacker. Several
+   * may coexist (City and Bay Yields). Always written by the engine; optional
+   * in the type only so v1-shaped fixtures keep compiling. Treat as `?? []`.
+   */
+  readonly decisions?: readonly Decision[];
+  /**
+   * v2: Seats that chose leave in the current Yield batch. Choices collect
+   * until the last Decision answers, then the batch resolves as a set.
+   */
+  readonly yieldLeaves?: readonly number[];
   /** Three slots; `null` when the deck is empty. */
   readonly shop: readonly (string | null)[];
   readonly deck: readonly string[];
@@ -152,6 +171,12 @@ export type Command =
       readonly seat?: number;
       readonly promptId: string;
       readonly choice: "stay" | "leave";
+    }
+  | {
+      readonly type: "answerDecision";
+      readonly seat?: number;
+      readonly decisionId: string;
+      readonly response: YieldResponse;
     }
   | { readonly type: "endTurn"; readonly seat?: number }
   | { readonly type: "buy"; readonly seat?: number; readonly slot: number }

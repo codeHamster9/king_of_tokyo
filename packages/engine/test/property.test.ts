@@ -69,7 +69,7 @@ function play(seed: number, count: number, steps: number): GameState {
 
 export function assertInvariants(game: GameState): void {
   expect(game.monsters.length).toBeGreaterThanOrEqual(2);
-  expect(game.monsters.length).toBeLessThanOrEqual(4);
+  expect(game.monsters.length).toBeLessThanOrEqual(6);
 
   for (const monster of game.monsters) {
     expect(monster.life).toBeGreaterThanOrEqual(0);
@@ -103,6 +103,21 @@ export function assertInvariants(game: GameState): void {
     expect(defender?.eliminated).toBe(false);
   }
 
+  const living = game.monsters.filter((monster) => !monster.eliminated);
+  if (living.length <= 4) {
+    expect(living.every((monster) => monster.place !== "bay")).toBe(true);
+  }
+  const decisions = game.decisions ?? [];
+  if (decisions.length > 0) {
+    expect(game.phase).toBe("awaitingYield");
+    expect(game.prompt?.id).toBe(decisions[0]?.id);
+    for (const decision of decisions) {
+      const defender = game.monsters.find((monster) => monster.seat === decision.seat);
+      expect(defender?.eliminated).toBe(false);
+      expect(defender?.place === "city" || defender?.place === "bay").toBe(true);
+    }
+  }
+
   if (game.result === null) {
     expect(game.phase).not.toBe("ended");
   } else {
@@ -121,7 +136,7 @@ describe("Game invariants", () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 2 ** 31 - 1 }),
-        fc.integer({ min: 2, max: 4 }),
+        fc.integer({ min: 2, max: 6 }),
         fc.integer({ min: 1, max: 60 }),
         (seed, count, steps) => {
           play(seed, count, steps);
@@ -162,7 +177,7 @@ describe("Determinism", () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 2 ** 31 - 1 }),
-        fc.integer({ min: 2, max: 4 }),
+        fc.integer({ min: 2, max: 6 }),
         (seed, count) => {
           const first = play(seed, count, 60);
           const second = play(seed, count, 60);
