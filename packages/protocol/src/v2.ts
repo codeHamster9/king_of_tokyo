@@ -56,11 +56,15 @@ const expectedVersion = { expectedVersion: versionSchema } as const;
  * Decisions
  * ------------------------------------------------------------------ */
 
-export const DECISION_KINDS = ["yield"] as const;
+export const DECISION_KINDS = ["yield", "choice", "mimic", "extraTurn"] as const;
 export const decisionKindSchema = z.enum(DECISION_KINDS);
 export type DecisionKind = z.infer<typeof decisionKindSchema>;
 
-export const DECISION_RESPONSES = ["stay", "leave"] as const;
+/**
+ * Every answer a Decision may take. Yield keeps its v2.0 stay/leave; v2.1
+ * optional pauses answer accept/pass (ADR-0023, ADR-0026).
+ */
+export const DECISION_RESPONSES = ["stay", "leave", "accept", "pass"] as const;
 export const decisionResponseSchema = z.enum(DECISION_RESPONSES);
 export type DecisionResponse = z.infer<typeof decisionResponseSchema>;
 
@@ -83,6 +87,81 @@ export const yieldDecisionPayloadSchema = z.object({
 export type YieldDecisionPayload = z.infer<typeof yieldDecisionPayloadSchema>;
 
 /**
+ * The trigger events v2.1 pauses can name (ADR-0024, ADR-0026). Mirrors the
+ * engine's `TriggerEvent`; the protocol package has no runtime dependency on
+ * the engine, so the literal set lives here too.
+ */
+export const TRIGGER_EVENTS = [
+  "attack",
+  "damaged",
+  "buy",
+  "energyGain",
+  "death",
+  "endOfTurn",
+  "startOfTurn",
+  "rollPattern",
+  "otherRoll",
+  "yield",
+  "reveal",
+] as const;
+export const triggerEventSchema = z.enum(TRIGGER_EVENTS);
+export type TriggerEvent = z.infer<typeof triggerEventSchema>;
+
+/** The typed questions a choice pause may ask (ADR-0026). */
+export const CHOICE_KINDS = [
+  "targetMonster",
+  "targetKeep",
+  "targetDie",
+  "payEnergy",
+  "peekDeck",
+  "buyRevealed",
+  "discardKeep",
+  "confirm",
+] as const;
+export const choiceKindSchema = z.enum(CHOICE_KINDS);
+export type ChoiceKind = z.infer<typeof choiceKindSchema>;
+
+/**
+ * A v2.1 choice pause: a triggered card asks its owner to pick a target, die,
+ * Keep, payment, or confirmation. `options` is the public set the answer must
+ * come from; hidden cards never appear here (see `you.private`).
+ */
+export const choiceDecisionPayloadSchema = z.object({
+  /** The event that fired the trigger. */
+  event: triggerEventSchema,
+  /** The Keep card whose trigger is asking. */
+  cardId: cardIdSchema,
+  /** Index of the TriggerEffect inside the card's effects array. */
+  triggerIndex: z.number().int().nonnegative(),
+  /** The Seat whose action caused the event. */
+  source: seatSchema,
+  choice: choiceKindSchema,
+  /** Public options: Seats, die indexes, card ids, or costs. */
+  options: z.array(z.string()),
+  /** The Shop slot when the choice is about a revealed card. */
+  slot: z.number().int().nonnegative().optional(),
+});
+export type ChoiceDecisionPayload = z.infer<typeof choiceDecisionPayloadSchema>;
+
+/** A Mimic pause offers the owner another Monster's Keep to copy. */
+export const mimicDecisionPayloadSchema = z.object({
+  source: seatSchema,
+  /** Keep card ids the Mimic owner may copy. */
+  options: z.array(cardIdSchema),
+  /** 1 when spending Energy at the start of a turn to move the token. */
+  cost: z.number().int().nonnegative(),
+});
+export type MimicDecisionPayload = z.infer<typeof mimicDecisionPayloadSchema>;
+
+/** An extra-turn pause asks whether to accept Frenzy or Freeze Time. */
+export const extraTurnDecisionPayloadSchema = z.object({
+  source: seatSchema,
+  dicePenalty: z.number().int().nonnegative(),
+  cardId: cardIdSchema,
+});
+export type ExtraTurnDecisionPayload = z.infer<typeof extraTurnDecisionPayloadSchema>;
+
+/**
  * One generic pause. Every Decision carries who must answer, an absolute
  * server deadline, a typed payload, and the responses it allows. Several may
  * be pending at once (for example City and Bay Yields from one Attack).
@@ -97,16 +176,76 @@ export const yieldDecisionSchema = z.object({
 });
 export type YieldDecision = z.infer<typeof yieldDecisionSchema>;
 
-/** Add future kinds (v2.1 reactions, targets, payments) to this union. */
-export const decisionSchema = z.discriminatedUnion("kind", [yieldDecisionSchema]);
-export type Decision = z.infer<typeof decisionSchema>;
+export const choiceDecisionSchema = z.object({
+  id: z.string().min(1),
+  seat: seatSchema,
+  kind: z.literal("choice"),
+  deadline: isoDateTimeSchema,
+  payload: choiceDecisionPayloadSchema,
+  responses: z.array(decisionResponseSchema).min(1),
+});
+export type ChoiceDecision = z.infer<typeof choiceDecisionSchema>;
 
-/** The one Command that answers any pending Decision. */
+export const mimicDecisionSchema = z.object({
+  id: z.string().min(1),
+  seat: seatSchema,
+  kind: z.literal("mimic"),
+  deadline: isoDateTimeSchema,
+  payload: mimicDecisionPayloadSchema,
+  responses: z.array(decisionResponseSchema).min(1),
+});
+export type MimicDecision = z.infer<typeof mimicDecisionSchema>;
+
+export const extraTurnDecisionSchema = z.object({
+  id: z.string().min(1),
+  seat: seatSchema,
+  kind: z.literal("extraTurn"),
+  deadline: isoDateTimeSchema,
+  payload: extraTurnDecisionPayloadSchema,
+  responses: z.array(decisionResponseSchema).min(1),
+});
+export type ExtraTurnDecision = z.infer<typeof extraTurnDecisionSchema>;
+
+/** Every pause the v2.1 engine can put on the wire (ADR-0023, ADR-0026). */
+export const decisionSchema = z.discriminatedUnion("kind", [
+  yieldDecisionSchema,
+  choiceDecisionSchema,
+  mimicDecisionSchema,
+  extraTurnDecisionSchema,
+]);
+export type Decision = z.infer<typeof decisionSchema>;
+export type PendingDecision = ChoiceDecision | MimicDecision | ExtraTurnDecision;
+
+/** The value part of an `accept`: a target Seat, die, card, or amount. */
+export const decisionAnswerSchema = z.object({
+  /** targetMonster / healOther: the chosen Seat. */
+  seat: seatSchema.optional(),
+  /** targetDie / changeDie / rerollOtherDie: index into `dice`. */
+  dieIndex: z.number().int().nonnegative().optional(),
+  /** changeDie: the face to set. */
+  face: faceSchema.optional(),
+  /** targetKeep / discardKeep: the chosen Keep card ids. */
+  cardIds: z.array(cardIdSchema).optional(),
+  /** healOther / payEnergy: Life or Energy chosen. */
+  amount: z.number().int().nonnegative().optional(),
+  /** buyRevealed: the card the answering Seat wants to buy. */
+  cardId: cardIdSchema.optional(),
+  /** Made in a Lab: buy the peeked card instead of only looking. */
+  buy: z.boolean().optional(),
+});
+export type DecisionAnswer = z.infer<typeof decisionAnswerSchema>;
+
+/**
+ * The one Command that answers any pending Decision. `response` must be one of
+ * the Decision's advertised responses; `answer` carries the value for a
+ * choice, such as the chosen Seat, die, Keep, or amount.
+ */
 export const answerDecisionSchema = z.object({
   ...expectedVersion,
   type: z.literal("answerDecision"),
   decisionId: z.string().min(1),
   response: decisionResponseSchema,
+  answer: decisionAnswerSchema.optional(),
 });
 export type AnswerDecisionCommand = z.infer<typeof answerDecisionSchema>;
 

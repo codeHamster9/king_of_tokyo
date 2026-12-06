@@ -216,7 +216,12 @@ A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 type Command = { expectedVersion: number } & (
   | /* the v1 Room and Game Commands, except the additions below */
   | { type: "buy"; slot: 0 | 1 | 2; energy?: number } // Battery Monster load
-  | { type: "answerDecision"; decisionId: string; response: "stay" | "leave" }
+  | {
+      type: "answerDecision";
+      decisionId: string;
+      response: DecisionResponse; // stay | leave | accept | pass
+      answer?: DecisionAnswer;    // target Seat, die, Keep, amount, or card
+    }
 );
 
 type ServerMessage =
@@ -224,7 +229,7 @@ type ServerMessage =
   | { type: "error"; code: ErrorCode; message: string; snapshot?: Snapshot };
 ```
 
-`expectedVersion` and `stale_version` work exactly as in v1: a mismatch returns the current Snapshot and mutates nothing, and every accepted Command or clock event bumps `version` and broadcasts a full, personalized Snapshot. `answerDecision` replaces `answerPrompt`; a Decision's `id` identifies which pause is being answered.
+`expectedVersion` and `stale_version` work exactly as in v1: a mismatch returns the current Snapshot and mutates nothing, and every accepted Command or clock event bumps `version` and broadcasts a full, personalized Snapshot. `answerDecision` replaces `answerPrompt`; a Decision's `id` identifies which pause is being answered, `response` must be one of its advertised responses, and `answer` carries the chosen target, die, Keep, card, or amount for a v2.1 choice.
 
 ### Snapshot
 
@@ -280,31 +285,86 @@ interface YouView {
 }
 
 interface PrivateView {
-  peekedCardIds: string[];       // v2.0 sends []; v2.1 fills it in
+  peekedCardIds: string[];       // cards this Operator has peeked; never sent to others
 }
 ```
 
-`awaitingYield` is retained while Yield Decisions are pending; v2.1 reactions add pauses without adding public phases. A 5–6 player Attack can issue two Yield Decisions in one batch, one per defended Tokyo place.
+`awaitingYield` is retained while any Decision is pending; v2.1 reactions add pauses without adding public phases. A 5–6 player Attack can issue two Yield Decisions in one batch, one per defended Tokyo place. v2.1 choices, Mimic offers, and extra-turn offers can coexist with Yields or with each other.
 
 ### Decisions
 
 ```ts
+type DecisionResponse = "stay" | "leave" | "accept" | "pass";
+
 type Decision = {
   id: string;
   seat: number;                  // the Operator who must answer
-  kind: "yield";
+  kind: "yield" | "choice" | "mimic" | "extraTurn";
   deadline: string;              // ISO 8601, absolute server deadline
-  payload: { attack: number; wounds: number; place: "city" | "bay" };
-  responses: ("stay" | "leave")[];
+  payload: YieldPayload | ChoicePayload | MimicPayload | ExtraTurnPayload;
+  responses: DecisionResponse[]; // stay/leave for yield, accept/pass for v2.1
 };
+
+interface YieldPayload {
+  attack: number;
+  wounds: number;
+  place: "city" | "bay";
+}
+
+interface ChoicePayload {
+  event: TriggerEvent;           // attack | damaged | buy | energyGain | death |
+                                 // endOfTurn | startOfTurn | rollPattern |
+                                 // otherRoll | yield | reveal
+  cardId: string;                // the Keep whose trigger is asking
+  triggerIndex: number;          // index into that card's effects
+  source: number;                // the Seat whose action caused the event
+  choice: "targetMonster" | "targetKeep" | "targetDie" | "payEnergy" |
+          "peekDeck" | "buyRevealed" | "discardKeep" | "confirm";
+  options: string[];             // public Seats, die indexes, card ids, or costs
+  slot?: number;                 // Shop slot for a revealed card
+}
+
+interface MimicPayload {
+  source: number;
+  options: string[];             // Keep card ids the Mimic owner may copy
+  cost: number;                  // 1 when moving the token at start of turn
+}
+
+interface ExtraTurnPayload {
+  source: number;
+  dicePenalty: number;
+  cardId: string;
+}
+
+interface DecisionAnswer {
+  seat?: number;
+  dieIndex?: number;
+  face?: Face;
+  cardIds?: string[];
+  amount?: number;
+  cardId?: string;
+  buy?: boolean;
+}
 ```
 
-Every Decision is public in `game.decisions`, carries its own absolute deadline, and lists the responses it allows (ADR-0023). Yield decisions keep the 30-second mandatory clock; an unanswered Decision defaults to `stay`. The server also exposes the 15-second optional class for v2.1 reactions, which will default to pass. The web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands.
+Every Decision is public in `game.decisions`, carries its own absolute deadline, and lists the responses it allows (ADR-0023). A Game may have several pending Decisions, including more than one for the same Operator.
+
+Clocks are per Decision class (v2-plan lock 16):
+
+| Class | Kinds | Clock | Timeout default |
+|---|---|---|---|
+| mandatory | `yield` | 30 s | `stay` |
+| optional | `choice`, `mimic`, `extraTurn` | 15 s | `pass` |
+
+The server runs one timer per Decision. A timeout re-checks that the Decision is still pending, applies its documented default through the same versioned engine path as an answer, bumps `version` once, and broadcasts once. A pending Decision removed by an earlier answer or timeout is never applied twice. A `choice` only applies on `accept` with a valid target; `pass` applies no effect.
+
+The web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands.
 
 Room rules differ from the v1 section only in size: `startGame` needs 2–6 occupied Seats (every Seat claimed and Ready), and Rooms hold six Seats. A seventh join is `room_full`; `kick` stays lobby-only and `buy` may carry the Battery Monster's `energy` load.
 
 ### Redaction and errors
 
-- Deck order and tokens never appear in a v2 Snapshot; only `deckCount` crosses the socket.
+- Deck order and tokens never appear in a v2 Snapshot; only `deckCount` crosses the socket. Tokens stay hidden until IDA-35 renders them.
 - `game` is identical for every recipient; `you` is the only personalized block, and hidden knowledge lives in `you.private` (ADR-0019, ADR-0023).
+- `you.private.peekedCardIds` lists cards that Operator has peeked. It is empty for every other Operator and never appears in `game`.
 - `unknown_decision` replaces `unknown_prompt`. The remaining error codes and the join close codes are unchanged.

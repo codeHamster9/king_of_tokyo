@@ -1,7 +1,13 @@
-import type { ContentPack, Decision as EngineDecision, GameState } from "@kot/engine";
+import type {
+  ContentPack,
+  Decision as EngineDecision,
+  PendingDecision as EnginePendingDecision,
+  GameState,
+} from "@kot/engine";
 import { diceCount, effectiveCardCost, throwsPerTurn } from "@kot/engine";
 import {
   CONTENT_PACK,
+  type DecisionResponse,
   type GameView,
   type MonsterView,
   type ResultView,
@@ -95,9 +101,12 @@ function buildGameView(
     diceCount: diceCount(game, actingSeat, options.pack),
     rollsUsed: game.rollsUsed,
     throwsPerTurn: throwsPerTurn(game, actingSeat, options.pack),
-    decisions: (game.decisions ?? []).map((decision) =>
-      buildDecisionView(decision, room, serverTime),
-    ),
+    decisions: [
+      ...(game.decisions ?? []).map((decision) => buildDecisionView(decision, room, serverTime)),
+      ...(game.pendingDecisions ?? [])
+        .filter(isWirePendingDecision)
+        .map((decision) => buildPendingDecisionView(decision, room, serverTime)),
+    ],
     shop: [...game.shop],
     shopCosts: game.shop.map((cardId) =>
       cardId === null ? null : effectiveCardCost(game, actingSeat, cardId, options.pack),
@@ -123,6 +132,61 @@ function buildDecisionView(decision: EngineDecision, room: Room, serverTime: str
   };
 }
 
+/**
+ * A v2.1 pause maps straight onto the wire union. `reaction` is reserved by
+ * ADR-0026 and has no wire kind yet; the engine never pushes one, so filtering
+ * it here cannot hide a live pause.
+ */
+function buildPendingDecisionView(
+  decision: Exclude<EnginePendingDecision, { kind: "reaction" }>,
+  room: Room,
+  serverTime: string,
+): WireDecision {
+  const base = {
+    id: decision.id,
+    seat: decision.seat,
+    deadline: room.decisionDeadlines.get(decision.id) ?? serverTime,
+    responses: [...decision.responses] as DecisionResponse[],
+  };
+
+  switch (decision.kind) {
+    case "choice":
+      return {
+        ...base,
+        kind: "choice",
+        payload: {
+          event: decision.payload.event,
+          cardId: decision.payload.cardId,
+          triggerIndex: decision.payload.triggerIndex,
+          source: decision.payload.source,
+          choice: decision.payload.choice,
+          options: [...decision.payload.options],
+          ...(decision.payload.slot === undefined ? {} : { slot: decision.payload.slot }),
+        },
+      };
+    case "mimic":
+      return {
+        ...base,
+        kind: "mimic",
+        payload: {
+          source: decision.payload.source,
+          options: [...decision.payload.options],
+          cost: decision.payload.cost,
+        },
+      };
+    case "extraTurn":
+      return {
+        ...base,
+        kind: "extraTurn",
+        payload: {
+          source: decision.payload.source,
+          dicePenalty: decision.payload.dicePenalty,
+          cardId: decision.payload.cardId,
+        },
+      };
+  }
+}
+
 function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
   return {
     seat: monster.seat,
@@ -138,13 +202,28 @@ function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
 }
 
 function buildYouView(room: Room, game: GameState | null, viewerSeat: number): YouView {
-  const decisions = game?.decisions ?? [];
+  const yields = game?.decisions ?? [];
+  const pending = game?.pendingDecisions ?? [];
+  const peeked = game?.peeked;
   return {
     seat: viewerSeat,
     isHost: room.hostSeat === viewerSeat,
     isYourTurn: game !== null && game.turn.seat === viewerSeat,
-    canAnswerDecision: decisions.some((decision) => decision.seat === viewerSeat),
-    // v2.0 has no hidden knowledge; v2.1 fills this from the engine's peeks.
-    private: { peekedCardIds: [] },
+    canAnswerDecision:
+      yields.some((decision) => decision.seat === viewerSeat) ||
+      pending.some((decision) => decision.seat === viewerSeat),
+    // Hidden knowledge never leaves its owner (ADR-0019, ADR-0023).
+    private: {
+      peekedCardIds:
+        peeked !== null && peeked !== undefined && peeked.seat === viewerSeat
+          ? [peeked.cardId]
+          : [],
+    },
   };
+}
+
+function isWirePendingDecision(
+  decision: EnginePendingDecision,
+): decision is Exclude<EnginePendingDecision, { kind: "reaction" }> {
+  return decision.kind !== "reaction";
 }
