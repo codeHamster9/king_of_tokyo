@@ -343,11 +343,13 @@ function advanceTurn(game: GameState): GameState {
     prompt: null,
   };
 
-  // Starting a Turn in Tokyo scores; a Duel scores 1 instead of 2.
+  // Starting a Turn in Tokyo scores; a Duel grants 1 Energy instead of 2 VP.
   const nextMonster = monsterAt(next, nextSeat);
   if (nextMonster.place === "city" || nextMonster.place === "bay") {
-    const gain = next.monsters.length === 2 ? 1 : 2;
-    next = updateMonster(next, nextSeat, (monster) => ({ ...monster, vp: monster.vp + gain }));
+    const duel = next.monsters.length === 2;
+    next = updateMonster(next, nextSeat, (monster) =>
+      duel ? { ...monster, energy: monster.energy + 1 } : { ...monster, vp: monster.vp + 2 },
+    );
   }
   return next;
 }

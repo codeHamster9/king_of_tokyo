@@ -207,11 +207,12 @@ describe("Tokyo at the start of a Turn", () => {
     expect(monster(game, 1).vp).toBe(2);
   });
 
-  it("grants only 1 Victory Point in a Duel", () => {
+  it("grants 1 Energy instead of Victory Points in a Duel", () => {
     let game = withMonster(newGame(2), 1, { place: "city" });
     game = endTurn(commit(roll(game, ["1", "1", "1", "1", "1", "1"])));
     expect(game.turn.seat).toBe(1);
-    expect(monster(game, 1).vp).toBe(1);
+    expect(monster(game, 1).vp).toBe(0);
+    expect(monster(game, 1).energy).toBe(1);
   });
 
   it("does not crown from start-of-Turn Victory Points until end of turn", () => {
