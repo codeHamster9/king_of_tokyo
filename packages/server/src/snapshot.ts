@@ -32,9 +32,9 @@ function isActiveGame(game: GameState | null): game is ActiveGame {
 
 /**
  * Copies the public projection, omits the deck, and adds one viewer's `you`
- * block (docs/protocol.md § Redaction). The deck order and Tokens never cross
- * this function; a Decision's deadline comes from the Room's policy clock and
- * the viewer's hidden knowledge only from `you.private`.
+ * block (docs/protocol.md § Redaction). The deck order never crosses this
+ * function; a Decision's deadline comes from the Room's policy clock and the
+ * viewer's hidden knowledge only from `you.private`.
  */
 export function buildSnapshot(
   room: Room,
@@ -95,7 +95,11 @@ function buildGameView(
   return {
     phase: game.phase,
     firstSeat: game.firstSeat,
-    turn: { seat: actingSeat, number: game.turn.number },
+    turn: {
+      seat: actingSeat,
+      number: game.turn.number,
+      dicePenalty: game.turn.dicePenalty ?? 0,
+    },
     monsters: game.monsters.map(buildMonsterView),
     dice: [...game.dice],
     diceCount: diceCount(game, actingSeat, options.pack),
@@ -107,6 +111,11 @@ function buildGameView(
         .filter(isWirePendingDecision)
         .map((decision) => buildPendingDecisionView(decision, room, serverTime)),
     ],
+    extraTurns: (game.extraTurns ?? []).map((grant) => ({
+      seat: grant.seat,
+      dicePenalty: grant.dicePenalty,
+    })),
+    shields: [...(game.shields ?? [])],
     shop: [...game.shop],
     shopCosts: game.shop.map((cardId) =>
       cardId === null ? null : effectiveCardCost(game, actingSeat, cardId, options.pack),
@@ -188,6 +197,7 @@ function buildPendingDecisionView(
 }
 
 function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
+  const tokens = monster.tokens ?? { poison: 0, shrink: 0, smoke: 0 };
   return {
     seat: monster.seat,
     monsterId: monster.monsterId,
@@ -197,6 +207,9 @@ function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
     energy: monster.energy,
     place: monster.place,
     keeps: [...monster.keeps],
+    // Tokens and a Mimic copy are public state (ADR-0026).
+    tokens: { poison: tokens.poison, shrink: tokens.shrink, smoke: tokens.smoke },
+    mimic: monster.mimic === undefined ? null : { ...monster.mimic },
     eliminated: monster.eliminated,
   };
 }

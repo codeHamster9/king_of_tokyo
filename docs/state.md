@@ -62,7 +62,7 @@ The Room’s `connected` flag is a projection of its socket set, but it lives in
 
 ### Redaction
 
-`snapshot(room, viewer)` copies the public projection, omits the deck, and adds that viewer’s `you` block. The engine’s Game — deck order, Tokens, and peeks included — never crosses the socket except through `you.private.peekedCardIds`, which is filled only for the Operator who owns the peek. Tokens never appear until IDA-35 renders them.
+`snapshot(room, viewer)` copies the public projection, omits the deck, and adds that viewer’s `you` block. The engine’s Game — deck order and peeks included — never crosses the socket except through public table state (Monsters, tokens, Shields, extra turns) and `you.private.peekedCardIds`, which is filled only for the Operator who owns the peek.
 
 Nothing is persisted. A restart drops the Room map; the next join or reconnect gets “room gone”.
 

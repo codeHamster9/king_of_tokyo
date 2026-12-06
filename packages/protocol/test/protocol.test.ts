@@ -43,7 +43,7 @@ const snapshot = {
   game: {
     phase: "awaitingYield" as const,
     firstSeat: 0,
-    turn: { seat: 0, number: 2 },
+    turn: { seat: 0, number: 2, dicePenalty: 0 },
     monsters: [
       {
         seat: 0,
@@ -54,6 +54,8 @@ const snapshot = {
         energy: 2,
         place: "city" as const,
         keeps: [],
+        tokens: { poison: 0, shrink: 0, smoke: 0 },
+        mimic: null,
         eliminated: false,
       },
       {
@@ -65,6 +67,8 @@ const snapshot = {
         energy: 0,
         place: "bay" as const,
         keeps: ["card.heal"],
+        tokens: { poison: 1, shrink: 0, smoke: 0 },
+        mimic: null,
         eliminated: false,
       },
     ],
@@ -92,6 +96,8 @@ const snapshot = {
     ],
     shop: ["card.heal", "card.tanks", null],
     shopCosts: [3, 4, null],
+    extraTurns: [],
+    shields: [],
     deckCount: 17,
     discard: [],
   },
@@ -411,7 +417,7 @@ describe("personalization and redaction", () => {
     expect(youViewSchema.safeParse({ ...you, private: { peekedCardIds: [] } }).success).toBe(true);
   });
 
-  it("has no place for deck order or tokens in a Snapshot", () => {
+  it("has no place for deck order and exposes only public tokens", () => {
     expect(Object.keys(snapshotSchema.shape).sort()).toEqual([
       "contentPack",
       "game",
@@ -421,18 +427,30 @@ describe("personalization and redaction", () => {
       "you",
     ]);
     expect(Object.keys(gameViewSchema.shape)).not.toContain("deck");
-    expect(Object.keys(gameViewSchema.shape)).not.toContain("tokens");
+    expect(Object.keys(gameViewSchema.shape)).toEqual(
+      expect.arrayContaining(["extraTurns", "shields"]),
+    );
     expect(Object.keys(snapshotSchema.shape)).not.toContain("tokens");
 
     const stripped = snapshotSchema.parse({
       ...snapshot,
       tokens: ["secret"],
-      game: { ...snapshot.game, deck: ["card.heal", "card.tanks"], tokens: ["secret"] },
+      game: {
+        ...snapshot.game,
+        deck: ["card.heal", "card.tanks"],
+        tokens: ["secret"],
+        monsters: snapshot.game.monsters.map((monster) => ({
+          ...monster,
+          tokens: { poison: 1, shrink: 2, smoke: 3 },
+        })),
+      },
     });
     expect(stripped).not.toHaveProperty("tokens");
     const game = stripped.game as Record<string, unknown>;
     expect(game).not.toHaveProperty("deck");
     expect(game).not.toHaveProperty("tokens");
+    // Counters ride on each Monster; they are public table state.
+    expect(stripped.game?.monsters[0]?.tokens).toEqual({ poison: 1, shrink: 2, smoke: 3 });
   });
 
   it("pins the v2 content pack literal", () => {

@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+
+import type { Decision } from "@kot/protocol";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Table } from "../src/screens/Table";
 import type { CommandBody } from "../src/store";
-import { makeDecision, makeMonster, makeSnapshot } from "./fixtures";
+import {
+  makeChoice,
+  makeDecision,
+  makeExtraTurn,
+  makeMimic,
+  makeMonster,
+  makeSnapshot,
+} from "./fixtures";
 
 afterEach(cleanup);
 
@@ -47,7 +56,7 @@ describe("Table top bar and Monster boards", () => {
       room: { phase: "playing", gameNumber: 1 },
       game: {
         phase: "awaitingRoll",
-        turn: { seat: 1, number: 3 },
+        turn: { seat: 1, number: 3, dicePenalty: 0 },
         monsters: [
           makeMonster(0, { life: 6, vp: 12, energy: 4, keeps: ["card.armor-plating"] }),
           makeMonster(1, {
@@ -284,7 +293,7 @@ describe("Dice tray", () => {
       makeSnapshot({
         version: 2,
         room: { phase: "playing", gameNumber: 1 },
-        game: { dice: [...dice], rollsUsed: 1, turn: { seat: 1, number: 2 } },
+        game: { dice: [...dice], rollsUsed: 1, turn: { seat: 1, number: 2, dicePenalty: 0 } },
         you: { isYourTurn: true },
       }),
     );
@@ -530,5 +539,246 @@ describe("Decision queue", () => {
     const dialog = screen.getByRole("dialog", { name: /yield/i });
     expect(within(dialog).getByText(/Jets defers this Wound/i)).toBeTruthy();
     expect(within(dialog).getByText(/If you do not answer, this defaults to Stay/i)).toBeTruthy();
+  });
+});
+
+describe("v2.1 optional decisions", () => {
+  function pendingSnapshot(
+    decision: Decision,
+    you: Partial<{ seat: number; canAnswerDecision: boolean }> = {},
+  ) {
+    return makeSnapshot({
+      serverTime: "2026-01-01T00:00:00.000Z",
+      room: { phase: "playing", gameNumber: 1 },
+      game: {
+        phase: "awaitingYield",
+        decisions: [decision],
+        monsters: [makeMonster(0), makeMonster(1, { monsterId: "cyber-bunny" })],
+      },
+      you: { seat: 0, canAnswerDecision: true, ...you },
+    });
+  }
+
+  it("counts an optional reaction down and advertises Pass as the deadline default", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    try {
+      const decision = makeChoice({
+        id: "choice-confirm",
+        payload: {
+          event: "rollPattern",
+          cardId: "card.omnivore",
+          triggerIndex: 0,
+          source: 0,
+          choice: "confirm",
+          options: [],
+        },
+      });
+      const { sent } = renderTable(pendingSnapshot(decision), { now: () => Date.now() });
+
+      const dialog = screen.getByRole("dialog", { name: /Omnivore/i });
+      expect(within(dialog).getByRole("timer").textContent).toBe("15s");
+      expect(within(dialog).getByTestId("decision-default").textContent).toBe(
+        "If you do not answer, this defaults to Pass.",
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(within(dialog).getByRole("timer").textContent).toBe("0s");
+      // The server owns the timeout and applies Pass; the client sends nothing.
+      expect(sent).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("only the eligible Seat gets the reaction controls", () => {
+    const decision = makeChoice({ id: "choice-other", seat: 1 });
+    renderTable(pendingSnapshot(decision, { seat: 0, canAnswerDecision: true }), {
+      now: () => 0,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("decision-banner").getAttribute("data-kind")).toBe("choice");
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
+  it("submits the chosen Monster seat for a target choice", () => {
+    const decision = makeChoice({
+      id: "choice-monster",
+      payload: {
+        event: "attack",
+        cardId: "card.healing-ray",
+        triggerIndex: 0,
+        source: 0,
+        choice: "targetMonster",
+        options: ["1"],
+      },
+    });
+    const { sent } = renderTable(pendingSnapshot(decision), { now: () => 0 });
+
+    const dialog = screen.getByRole("dialog", { name: /Choose a Monster/i });
+    const accept = within(dialog).getByRole("button", { name: "Accept" }) as HTMLButtonElement;
+    expect(accept.disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Cyber Bunny \(Seat 2\)/ }));
+    expect(accept.disabled).toBe(false);
+    fireEvent.click(accept);
+
+    expect(sent).toEqual([
+      {
+        type: "answerDecision",
+        decisionId: "choice-monster",
+        response: "accept",
+        answer: { seat: 1 },
+      },
+    ]);
+  });
+
+  it("submits the chosen Keep card id for a Mimic offer", () => {
+    const { sent } = renderTable(pendingSnapshot(makeMimic({ id: "mimic-copy" })), {
+      now: () => 0,
+    });
+
+    const dialog = screen.getByRole("dialog", { name: /Mimic/i });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Armor Plating/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Accept" }));
+
+    expect(sent).toEqual([
+      {
+        type: "answerDecision",
+        decisionId: "mimic-copy",
+        response: "accept",
+        answer: { cardId: "card.armor-plating" },
+      },
+    ]);
+  });
+
+  it("submits a die index and the chosen face for an any-result change", () => {
+    const decision = makeChoice({
+      id: "choice-die",
+      payload: {
+        event: "startOfTurn",
+        cardId: "card.plot-twist",
+        triggerIndex: 0,
+        source: 0,
+        choice: "targetDie",
+        options: ["2"],
+      },
+    });
+    const snapshot = makeSnapshot({
+      serverTime: "2026-01-01T00:00:00.000Z",
+      room: { phase: "playing", gameNumber: 1 },
+      game: {
+        phase: "awaitingYield",
+        decisions: [decision],
+        dice: ["1", "2", "3"],
+        monsters: [makeMonster(0), makeMonster(1, { monsterId: "cyber-bunny" })],
+      },
+      you: { seat: 0, canAnswerDecision: true },
+    });
+    const { sent } = renderTable(snapshot, { now: () => 0 });
+
+    const dialog = screen.getByRole("dialog", { name: /Choose a die/i });
+    const accept = within(dialog).getByRole("button", { name: "Accept" }) as HTMLButtonElement;
+    expect(accept.disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Die 3: 3/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Smash" }));
+    expect(accept.disabled).toBe(false);
+    fireEvent.click(accept);
+
+    expect(sent).toEqual([
+      {
+        type: "answerDecision",
+        decisionId: "choice-die",
+        response: "accept",
+        answer: { dieIndex: 2, face: "smash" },
+      },
+    ]);
+  });
+
+  it("accepts an extra turn with no answer payload and shows its dice penalty", () => {
+    const { sent } = renderTable(pendingSnapshot(makeExtraTurn({ id: "extra-accept" })), {
+      now: () => 0,
+    });
+
+    const dialog = screen.getByRole("dialog", { name: /extra turn/i });
+    expect(within(dialog).getByText(/throws 1 fewer die/i)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Accept" }));
+
+    expect(sent).toEqual([
+      { type: "answerDecision", decisionId: "extra-accept", response: "accept" },
+    ]);
+  });
+});
+
+describe("private peeks", () => {
+  it("shows the owner's peeked cards and nothing for another viewer", () => {
+    const base = {
+      room: { phase: "playing" as const, gameNumber: 1 },
+      game: { phase: "buying" as const },
+    };
+    const owner = renderTable(
+      makeSnapshot({
+        ...base,
+        you: { private: { peekedCardIds: ["card.made-in-a-lab"] } },
+      }),
+    );
+    expect(screen.getByTestId("private-peek")).toBeTruthy();
+    expect(screen.getByText("Made in a Lab")).toBeTruthy();
+    expect(screen.getByText(/Only you can see these cards/i)).toBeTruthy();
+    void owner;
+
+    cleanup();
+
+    renderTable(
+      makeSnapshot({
+        ...base,
+        you: { seat: 1, private: { peekedCardIds: [] } },
+      }),
+    );
+    expect(screen.queryByTestId("private-peek")).toBeNull();
+    expect(screen.queryByText("Made in a Lab")).toBeNull();
+  });
+});
+
+describe("tokens, Shields, and extra turns", () => {
+  it("renders Poison, Shrink, and Smoke on the Monster and the queued extra turn", () => {
+    renderTable(
+      makeSnapshot({
+        room: { phase: "playing", gameNumber: 1 },
+        game: {
+          turn: { seat: 0, number: 2, dicePenalty: 2 },
+          monsters: [
+            makeMonster(0, {
+              tokens: { poison: 1, shrink: 2, smoke: 3 },
+              keeps: ["card.poison-spit"],
+            }),
+            makeMonster(1, {
+              monsterId: "cyber-bunny",
+              mimic: { cardId: "card.armor-plating", seat: 0 },
+            }),
+          ],
+          extraTurns: [{ seat: 0, dicePenalty: 1 }],
+          shields: [1],
+        },
+      }),
+      { now: () => 0 },
+    );
+
+    const own = screen.getByTestId("board-0");
+    expect(within(own).getByTestId("tokens-0")).toBeTruthy();
+    expect(within(own).getByText("Poison 1")).toBeTruthy();
+    expect(within(own).getByText("Shrink 2")).toBeTruthy();
+    expect(within(own).getByText("Smoke 3")).toBeTruthy();
+    expect(within(own).getByTestId("extra-turn-0")).toBeTruthy();
+    expect(within(own).getByText(/Extra turn queued \(−1 dice\)/)).toBeTruthy();
+    expect(screen.getByTestId("dice-penalty").textContent).toBe("Dice penalty −2");
+
+    const other = screen.getByTestId("board-1");
+    expect(within(other).getByTestId("mimic-1").textContent).toContain("Mimicking Armor Plating");
+    expect(within(other).getByTestId("shield-1")).toBeTruthy();
+    expect(within(other).queryByTestId("tokens-1")).toBeNull();
   });
 });
