@@ -17,8 +17,8 @@ The engine is the product; the browser is a renderer. Tests are layered so a rul
 ## Server
 
 - Fastify `inject` for HTTP: join, cookie, full Room, mid-Game join.
-- A real `ws` client against an ephemeral port for the protocol: version mismatch, wrong Seat, wrong phase, Host-only, expired Prompt.
-- Fake timers for Yield 30 s and Abandon 60 s.
+- A real `ws` client against an ephemeral port for protocol v2: six-Seat join/claim/ready/start, version mismatch, wrong Seat, wrong phase, Host-only, expired Decision.
+- Fake timers for the 30 s Decision deadline and Abandon 60 s, including two simultaneous City/Bay Decisions and cross-Room isolation.
 - Reconnect inside grace, Abandon after grace, Host transfer, kick, crown → lobby + `lastResult`.
 - **Redaction test:** serialize a Snapshot and assert the deck order and tokens are absent; only `deckCount` is present.
 - **Broadcast test:** every connected Operator gets a Snapshot; `you` differs by Seat.

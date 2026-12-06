@@ -237,6 +237,25 @@ describe("protocol v2 decisions", () => {
     ).toBe(false);
   });
 
+  it("carries the optional Battery Monster Energy load on buy", () => {
+    const bare = { expectedVersion: 3, type: "buy" as const, slot: 1 as const };
+    const loaded = { ...bare, energy: 2 };
+
+    expect(v2.commandSchema.parse(bare)).toEqual(bare);
+    expect(v2.commandSchema.parse(loaded)).toEqual(loaded);
+    expect(v2.commandSchema.safeParse({ ...bare, energy: -1 }).success).toBe(false);
+  });
+
+  it("shares the join close codes with v1", () => {
+    expect(v2.CLOSE_CODES).toEqual({
+      unknown_room: { code: 4404, reason: "unknown_room" },
+      token_revoked: { code: 4403, reason: "token_revoked" },
+      room_full: { code: 4409, reason: "room_full" },
+      game_in_progress: { code: 4410, reason: "game_in_progress" },
+    });
+    expect(v2.closeReasonForCode(4409)).toBe("room_full");
+  });
+
   it("replaces answerPrompt with answerDecision", () => {
     expect(
       v2.commandSchema.safeParse({

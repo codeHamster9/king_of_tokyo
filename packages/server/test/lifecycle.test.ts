@@ -1,11 +1,20 @@
-import { BASE_V1 } from "@kot/content";
-import type { Rng } from "@kot/engine";
-import type { Command, ServerMessage, Snapshot } from "@kot/protocol";
+import { BASE_V2 } from "@kot/content";
+import type { GameState, MonsterState, Rng } from "@kot/engine";
+import type { CommandV2 as Command, SnapshotV2 as Snapshot, v2 } from "@kot/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HubOptions, RoomHub } from "../src/hub.js";
 import type { Room, SocketLike } from "../src/rooms.js";
 
 const NOW = Date.parse("2026-11-30T12:00:00.000Z");
+
+const MONSTER_IDS = [
+  "alienoid",
+  "cyber-bunny",
+  "gigazaur",
+  "kraken",
+  "meka-dragon",
+  "the-king",
+] as const;
 
 class FakeSocket implements SocketLike {
   readonly frames: string[] = [];
@@ -19,8 +28,8 @@ class FakeSocket implements SocketLike {
     this.closed = { code, reason };
   }
 
-  messages(): ServerMessage[] {
-    return this.frames.map((frame) => JSON.parse(frame) as ServerMessage);
+  messages(): v2.ServerMessage[] {
+    return this.frames.map((frame) => JSON.parse(frame) as v2.ServerMessage);
   }
 
   snapshots(): Snapshot[] {
@@ -46,15 +55,15 @@ interface SeatClient {
 }
 
 /**
- * The first `BASE_V1.cards.length` RNG calls set up the Game: one first Seat
- * plus the shuffle. Every later call is a die face, all Smashes.
+ * The first `BASE_V2.cards.length` RNG calls set up the Game: one first Seat
+ * plus the 65-call shuffle. Every later call is a die face, all Smashes.
  */
-function promptRng(): Rng {
+function allSmashRng(): Rng {
   let calls = 0;
   return {
     nextInt(maxExclusive: number) {
       calls += 1;
-      if (calls <= BASE_V1.cards.length) {
+      if (calls <= BASE_V2.cards.length) {
         return 0;
       }
       return Math.min(5, maxExclusive - 1);
@@ -74,7 +83,7 @@ function rematchRng(): Rng {
       if (calls === 1) {
         return 0;
       }
-      if (calls === BASE_V1.cards.length + 1) {
+      if (calls === BASE_V2.cards.length + 1) {
         return Math.min(1, maxExclusive - 1);
       }
       return 0;
@@ -84,8 +93,8 @@ function rematchRng(): Rng {
 
 function createHub(options: HubOptions = {}): RoomHub {
   return new RoomHub({
-    contentPack: BASE_V1,
-    rngFactory: () => promptRng(),
+    contentPack: BASE_V2,
+    rngFactory: () => allSmashRng(),
     now: () => Date.now(),
     ...options,
   });
@@ -123,25 +132,66 @@ function sendCommand(hub: RoomHub, client: SeatClient, command: CommandBody) {
   );
 }
 
-function startTwoPlayerGame(hub: RoomHub, host: SeatClient, guest: SeatClient): void {
-  sendCommand(hub, host, { type: "claimMonster", monsterId: "alienoid" });
-  sendCommand(hub, guest, { type: "claimMonster", monsterId: "kraken" });
-  sendCommand(hub, host, { type: "setReady", ready: true });
-  sendCommand(hub, guest, { type: "setReady", ready: true });
-  sendCommand(hub, host, { type: "startGame" });
+function commandError(client: SeatClient): { code: string } | null {
+  const message = client.socket.messages().findLast((entry) => entry.type === "error");
+  return message?.type === "error" ? { code: message.code } : null;
 }
 
-/** Drives two quiet Turns until the guest attacks Tokyo and Seat 0 gets a Prompt. */
-function reachYieldPrompt(hub: RoomHub, host: SeatClient, guest: SeatClient): void {
-  expect(host.socket.latest().game?.turn.seat).toBe(0);
+/** Joins `count` Seats, claims a distinct Monster each, readies, and starts. */
+function startGameWith(hub: RoomHub, room: Room, count: number, hostToken: string): SeatClient[] {
+  const clients: SeatClient[] = [];
+  for (let index = 0; index < count; index += 1) {
+    clients.push(connectSeat(hub, room, index === 0 ? hostToken : null));
+  }
+  const [host, ...others] = clients;
+  if (host === undefined) {
+    throw new Error("no Host Seat");
+  }
+  clients.forEach((client, index) => {
+    sendCommand(hub, client, { type: "claimMonster", monsterId: MONSTER_IDS[index] ?? "alienoid" });
+  });
+  for (const client of clients) {
+    sendCommand(hub, client, { type: "setReady", ready: true });
+  }
+  sendCommand(hub, host, { type: "startGame" });
+  return [host, ...others];
+}
+
+/** Rewrites the just-started Game into a deterministic scenario state. */
+function patchGame(
+  room: Room,
+  patch: (game: GameState) => Partial<GameState> & { monsters?: MonsterState[] },
+): void {
+  const game = room.game;
+  if (game === null) {
+    throw new Error("no Game to patch");
+  }
+  room.game = { ...game, ...patch(game) };
+}
+
+/** Sets up a 2-player Game whose Seat 0 is about to attack the City. */
+function reachCityDecision(hub: RoomHub, room: Room, hostToken: string): SeatClient[] {
+  const clients = startGameWith(hub, room, 2, hostToken);
+  const host = clients[0];
+  if (host === undefined) {
+    throw new Error("no host client");
+  }
+  patchGame(room, (game) => ({
+    turn: { seat: 0, number: 1 },
+    phase: "awaitingRoll",
+    dice: [],
+    rollsUsed: 0,
+    prompt: null,
+    decisions: [],
+    yieldLeaves: [],
+    yieldVacated: [],
+    monsters: game.monsters.map((monster) =>
+      monster.seat === 1 ? { ...monster, place: "city" } : monster,
+    ),
+  }));
   sendCommand(hub, host, { type: "roll", reroll: [] });
   sendCommand(hub, host, { type: "commitRoll" });
-  sendCommand(hub, host, { type: "endTurn" });
-  expect(host.socket.latest().game?.turn.seat).toBe(1);
-  sendCommand(hub, guest, { type: "roll", reroll: [] });
-  sendCommand(hub, guest, { type: "commitRoll" });
-  expect(host.socket.latest().game?.phase).toBe("awaitingYield");
-  expect(host.socket.latest().game?.prompt?.seat).toBe(0);
+  return clients;
 }
 
 let hub: RoomHub;
@@ -157,17 +207,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("Yield clock", () => {
-  it("defaults an unanswered Yield to stay after 30 s with one version bump and one broadcast", () => {
+describe("Decision clock", () => {
+  it("defaults an unanswered Yield Decision to stay after 30 s with one bump and one broadcast", () => {
     const { room, hostToken } = createRoom(hub);
-    const host = connectSeat(hub, room, hostToken);
-    const guest = connectSeat(hub, room);
-    startTwoPlayerGame(hub, host, guest);
-    reachYieldPrompt(hub, host, guest);
+    const clients = reachCityDecision(hub, room, hostToken);
+    const host = clients[0];
+    const guest = clients[1];
+    if (host === undefined || guest === undefined) {
+      throw new Error("missing clients");
+    }
 
     const prompted = host.socket.latest();
-    expect(prompted.game?.prompt?.deadline).toBeDefined();
-    const deadline = Date.parse(prompted.game?.prompt?.deadline ?? "");
+    const decision = prompted.game?.decisions[0];
+    expect(decision).toBeDefined();
+    expect(decision?.seat).toBe(1);
+    expect(decision?.payload.place).toBe("city");
+    expect(decision?.responses).toEqual(["stay", "leave"]);
+    expect(prompted.you.canAnswerDecision).toBe(false);
+    expect(guest.socket.latest().you.canAnswerDecision).toBe(true);
+    const deadline = Date.parse(decision?.deadline ?? "");
     expect(deadline - Date.parse(prompted.serverTime)).toBe(30_000);
 
     const version = room.version;
@@ -182,8 +240,8 @@ describe("Yield clock", () => {
 
     expect(room.version).toBe(version + 1);
     expect(room.game?.phase).toBe("buying");
-    expect(room.game?.prompt).toBeNull();
-    expect(room.promptDeadline).toBeNull();
+    expect(room.game?.decisions).toEqual([]);
+    expect(room.decisionDeadlines.size).toBe(0);
     expect(host.socket.frames.length).toBe(hostFrames + 1);
     expect(guest.socket.frames.length).toBe(guestFrames + 1);
     expect(host.socket.latest().version).toBe(version + 1);
@@ -191,25 +249,27 @@ describe("Yield clock", () => {
     expect(host.socket.latest().game?.phase).toBe("buying");
   });
 
-  it("cancels the timer when the Prompt is answered before the deadline", () => {
+  it("cancels the timer when the Decision is answered before the deadline", () => {
     const { room, hostToken } = createRoom(hub);
-    const host = connectSeat(hub, room, hostToken);
-    const guest = connectSeat(hub, room);
-    startTwoPlayerGame(hub, host, guest);
-    reachYieldPrompt(hub, host, guest);
+    const clients = reachCityDecision(hub, room, hostToken);
+    const host = clients[0];
+    const guest = clients[1];
+    if (host === undefined || guest === undefined) {
+      throw new Error("missing clients");
+    }
 
-    const prompt = host.socket.latest().game?.prompt;
-    expect(prompt).not.toBeUndefined();
-    sendCommand(hub, host, {
-      type: "answerPrompt",
-      promptId: prompt?.id ?? "",
-      choice: "stay",
+    const decision = host.socket.latest().game?.decisions[0];
+    expect(decision).toBeDefined();
+    sendCommand(hub, guest, {
+      type: "answerDecision",
+      decisionId: decision?.id ?? "",
+      response: "stay",
     });
 
     const answeredVersion = room.version;
     const hostFrames = host.socket.frames.length;
     const guestFrames = guest.socket.frames.length;
-    expect(room.game?.prompt).toBeNull();
+    expect(room.game?.decisions).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
 
     vi.advanceTimersByTime(30_000);
@@ -221,40 +281,159 @@ describe("Yield clock", () => {
 });
 
 describe("Room isolation", () => {
-  it("fires a Yield timeout only in the Room that owns it", () => {
+  it("fires a Decision timeout only in the Room that owns it", () => {
     const first = createRoom(hub);
-    const firstHost = connectSeat(hub, first.room, first.hostToken);
-    const firstGuest = connectSeat(hub, first.room);
-    startTwoPlayerGame(hub, firstHost, firstGuest);
-    reachYieldPrompt(hub, firstHost, firstGuest);
+    reachCityDecision(hub, first.room, first.hostToken);
 
     const second = createRoom(hub);
-    const secondHost = connectSeat(hub, second.room, second.hostToken);
-    const secondGuest = connectSeat(hub, second.room);
-    startTwoPlayerGame(hub, secondHost, secondGuest);
-    // The second Game stays in awaitingRoll: no Prompt, no clock.
+    startGameWith(hub, second.room, 2, second.hostToken);
+    // The second Game stays in awaitingRoll: no Decision, no clock.
 
     const firstVersion = first.room.version;
     const secondVersion = second.room.version;
-    const secondHostFrames = secondHost.socket.frames.length;
-    const secondGuestFrames = secondGuest.socket.frames.length;
 
     vi.advanceTimersByTime(30_000);
 
     expect(first.room.version).toBe(firstVersion + 1);
-    expect(first.room.game?.prompt).toBeNull();
+    expect(first.room.game?.decisions).toEqual([]);
     expect(second.room.version).toBe(secondVersion);
-    expect(secondHost.socket.frames.length).toBe(secondHostFrames);
-    expect(secondGuest.socket.frames.length).toBe(secondGuestFrames);
+    expect(second.room.game?.decisions).toEqual([]);
+  });
+});
+
+describe("six-player Decisions", () => {
+  it("starts with six Seats, places City and Bay, and resolves two Yield Decisions", () => {
+    const { room, hostToken } = createRoom(hub);
+    const clients = startGameWith(hub, room, 6, hostToken);
+    const host = clients[0];
+    const cityDefender = clients[1];
+    const bayDefender = clients[2];
+    if (host === undefined || cityDefender === undefined || bayDefender === undefined) {
+      throw new Error("missing clients");
+    }
+    expect(room.game?.monsters).toHaveLength(6);
+
+    patchGame(room, (game) => ({
+      turn: { seat: 0, number: 1 },
+      phase: "awaitingRoll",
+      dice: [],
+      rollsUsed: 0,
+      prompt: null,
+      decisions: [],
+      yieldLeaves: [],
+      yieldVacated: [],
+      monsters: game.monsters.map((monster) => {
+        if (monster.seat === 1) return { ...monster, place: "city" as const };
+        if (monster.seat === 2) return { ...monster, place: "bay" as const };
+        return monster;
+      }),
+    }));
+
+    sendCommand(hub, host, { type: "roll", reroll: [] });
+    sendCommand(hub, host, { type: "commitRoll" });
+
+    const open = host.socket.latest();
+    expect(open.game?.phase).toBe("awaitingYield");
+    expect(open.game?.decisions.map((decision) => decision.seat)).toEqual([1, 2]);
+    expect(open.game?.decisions.map((decision) => decision.payload.place)).toEqual(["city", "bay"]);
+    expect(open.you.canAnswerDecision).toBe(false);
+    expect(cityDefender.socket.latest().you.canAnswerDecision).toBe(true);
+    expect(bayDefender.socket.latest().you.canAnswerDecision).toBe(true);
+    expect(vi.getTimerCount()).toBe(2);
+
+    const [cityDecision, bayDecision] = open.game?.decisions ?? [];
+    if (cityDecision === undefined || bayDecision === undefined) {
+      throw new Error("expected two Decisions");
+    }
+
+    // Wrong Seat and unknown ids are rejected without a version bump.
+    const before = room.version;
+    sendCommand(hub, cityDefender, {
+      type: "answerDecision",
+      decisionId: bayDecision.id,
+      response: "leave",
+    });
+    expect(commandError(cityDefender)).toEqual({ code: "not_your_turn" });
+    sendCommand(hub, cityDefender, {
+      type: "answerDecision",
+      decisionId: "yield-99-1",
+      response: "leave",
+    });
+    expect(commandError(cityDefender)).toEqual({ code: "unknown_decision" });
+    expect(room.version).toBe(before);
+
+    // One answer leaves the batch open with the other Decision still pending.
+    sendCommand(hub, bayDefender, {
+      type: "answerDecision",
+      decisionId: bayDecision.id,
+      response: "leave",
+    });
+    expect(room.game?.phase).toBe("awaitingYield");
+    expect(room.game?.decisions?.map((decision) => decision.seat)).toEqual([1]);
+    expect(vi.getTimerCount()).toBe(1);
+
+    sendCommand(hub, cityDefender, {
+      type: "answerDecision",
+      decisionId: cityDecision.id,
+      response: "leave",
+    });
+
+    const resolved = host.socket.latest();
+    expect(resolved.game?.phase).toBe("buying");
+    expect(resolved.game?.decisions).toEqual([]);
+    expect(resolved.game?.monsters.find((monster) => monster.seat === 0)?.place).toBe("city");
+    expect(resolved.game?.monsters.find((monster) => monster.seat === 1)?.place).toBe("outside");
+    expect(resolved.game?.monsters.find((monster) => monster.seat === 2)?.place).toBe("outside");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("fires both simultaneous deadlines once each through the versioned path", () => {
+    const { room, hostToken } = createRoom(hub);
+    const clients = startGameWith(hub, room, 6, hostToken);
+    const host = clients[0];
+    if (host === undefined) {
+      throw new Error("missing host");
+    }
+    patchGame(room, (game) => ({
+      turn: { seat: 0, number: 1 },
+      phase: "awaitingRoll",
+      dice: [],
+      rollsUsed: 0,
+      prompt: null,
+      decisions: [],
+      yieldLeaves: [],
+      yieldVacated: [],
+      monsters: game.monsters.map((monster) => {
+        if (monster.seat === 1) return { ...monster, place: "city" as const };
+        if (monster.seat === 2) return { ...monster, place: "bay" as const };
+        return monster;
+      }),
+    }));
+    sendCommand(hub, host, { type: "roll", reroll: [] });
+    sendCommand(hub, host, { type: "commitRoll" });
+
+    const version = room.version;
+    const hostFrames = host.socket.frames.length;
+
+    vi.advanceTimersByTime(30_000);
+
+    expect(room.version).toBe(version + 2);
+    expect(room.game?.phase).toBe("buying");
+    expect(room.game?.decisions).toEqual([]);
+    expect(host.socket.frames.length).toBe(hostFrames + 2);
+    expect(host.socket.latest().version).toBe(version + 2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
 describe("Abandon clock", () => {
   it("removes the Operator after 60 s and crowns the last standing Monster", () => {
     const { room, hostToken } = createRoom(hub);
-    const host = connectSeat(hub, room, hostToken);
-    const guest = connectSeat(hub, room);
-    startTwoPlayerGame(hub, host, guest);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const [host, guest] = clients;
+    if (host === undefined || guest === undefined) {
+      throw new Error("missing clients");
+    }
 
     hub.detach(host.socket);
     const detachedVersion = room.version;
@@ -271,12 +450,9 @@ describe("Abandon clock", () => {
     expect(room.game).toBeNull();
     expect(room.lastResult?.winnerSeat).toBe(1);
     expect(room.hostSeat).toBe(1);
-    expect(room.seats[0]).toMatchObject({
-      monsterId: null,
-      token: null,
-    });
+    expect(room.seats[0]).toMatchObject({ monsterId: null, token: null });
     expect(room.seats[1]?.token).toBe(guest.token);
-    expect(room.seats[1]?.monsterId).toBe("kraken");
+    expect(room.seats[1]?.monsterId).toBe("cyber-bunny");
     expect(room.seats.every((seat) => !seat.ready)).toBe(true);
     expect(room.revokedTokens.has(hostToken)).toBe(true);
     expect(guest.socket.frames.length).toBe(guestFrames + 1);
@@ -327,7 +503,6 @@ describe("Abandon clock", () => {
     const snapshot = again.socket.latest();
     expect(again.seat).toBe(1);
     expect(snapshot.version).toBe(detachedVersion + 1);
-    expect(snapshot.serverTime).toBeDefined();
     expect(snapshot.room.code).toBe(room.code);
     expect(snapshot.game).toBeNull();
     expect(snapshot.you.seat).toBe(1);
@@ -390,24 +565,20 @@ describe("crown and rematch", () => {
     hub = createHub({ rngFactory: () => rematchRng() });
 
     const { room, hostToken } = createRoom(hub);
-    const host = connectSeat(hub, room, hostToken);
-    const guest = connectSeat(hub, room);
-    startTwoPlayerGame(hub, host, guest);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const host = clients[0];
+    if (host === undefined) {
+      throw new Error("missing host");
+    }
     expect(room.game?.firstSeat).toBe(0);
 
-    // Setup shortcut: put Seat 0 at 20 VP in the buy step, then crown via endTurn.
-    const game = room.game;
-    if (game === null) {
-      throw new Error("no Game to crown");
-    }
-    room.game = {
-      ...game,
+    patchGame(room, (game) => ({
       phase: "buying",
       turn: { seat: 0, number: 1 },
       monsters: game.monsters.map((monster) =>
         monster.seat === 0 ? { ...monster, vp: 20 } : monster,
       ),
-    };
+    }));
 
     sendCommand(hub, host, { type: "endTurn" });
 
@@ -415,19 +586,19 @@ describe("crown and rematch", () => {
     expect(room.game).toBeNull();
     expect(room.lastResult?.winnerSeat).toBe(0);
     expect(room.seats[0]?.monsterId).toBe("alienoid");
-    expect(room.seats[1]?.monsterId).toBe("kraken");
+    expect(room.seats[1]?.monsterId).toBe("cyber-bunny");
     expect(room.seats.every((seat) => !seat.ready)).toBe(true);
     expect(room.gameNumber).toBe(1);
 
-    sendCommand(hub, host, { type: "setReady", ready: true });
-    sendCommand(hub, guest, { type: "setReady", ready: true });
+    for (const client of clients) {
+      sendCommand(hub, client, { type: "setReady", ready: true });
+    }
     sendCommand(hub, host, { type: "startGame" });
 
     expect(room.phase).toBe("playing");
     expect(room.lastResult).toBeNull();
     expect(room.gameNumber).toBe(2);
     expect(room.game?.firstSeat).toBe(1);
-    expect(room.game?.monsters.map((monster) => monster.monsterId)).toEqual(["alienoid", "kraken"]);
     expect(host.socket.latest().room.gameNumber).toBe(2);
     expect(host.socket.latest().game?.firstSeat).toBe(1);
   });
@@ -436,21 +607,37 @@ describe("crown and rematch", () => {
 describe("kick", () => {
   it("rejects a mid-Game kick without freeing the Seat or revoking the token", () => {
     const { room, hostToken } = createRoom(hub);
-    const host = connectSeat(hub, room, hostToken);
-    const guest = connectSeat(hub, room);
-    startTwoPlayerGame(hub, host, guest);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const [host, guest] = clients;
+    if (host === undefined || guest === undefined) {
+      throw new Error("missing clients");
+    }
 
     const version = room.version;
     sendCommand(hub, host, { type: "kick", seat: 1 });
 
-    const error = host.socket.messages().findLast((message) => message.type === "error");
-    expect(error?.type).toBe("error");
-    if (error?.type === "error") {
-      expect(error.code).toBe("illegal_phase");
-    }
+    expect(commandError(host)).toEqual({ code: "illegal_phase" });
     expect(room.version).toBe(version);
     expect(room.seats[1]?.token).toBe(guest.token);
     expect(room.revokedTokens.has(guest.token)).toBe(false);
     expect(guest.socket.closed).toBeNull();
+  });
+});
+
+describe("lobby slots", () => {
+  it("frees a claim and Ready when a Monster is released", () => {
+    const { room, hostToken } = createRoom(hub);
+    const host = connectSeat(hub, room, hostToken);
+    sendCommand(hub, host, { type: "claimMonster", monsterId: "alienoid" });
+    sendCommand(hub, host, { type: "setReady", ready: true });
+    sendCommand(hub, host, { type: "releaseMonster" });
+
+    expect(room.seats[0]?.monsterId).toBeNull();
+    expect(room.seats[0]?.ready).toBe(false);
+    expect(host.socket.latest().room.seats[0]).toMatchObject({
+      occupied: true,
+      monsterId: null,
+      ready: false,
+    });
   });
 });

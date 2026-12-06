@@ -2,7 +2,7 @@
 
 One WebSocket per Operator. The browser sends Commands and receives Snapshots; it never applies a Command locally (ADR-0009). Identity is the Room-scoped token cookie (ADR-0010), and the Room is addressed by its 6-character join code (ADR-0015).
 
-The sections below describe the **v1 wire**, which the server still speaks. Protocol v2 is built additively in `@kot/protocol` and documented at the end of this file; `IDA-29` switches the server and removes v1.
+The sections below describe the **v1 wire**. The server speaks v2 (documented at the end of this file) since `IDA-29`; the v1 exports in `@kot/protocol` remain only so the web client keeps compiling until `IDA-30` moves it. No process speaks both versions at runtime.
 
 ## Envelope
 
@@ -206,15 +206,16 @@ A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 - **Crown** keeps the Room alive for a rematch; the Game object is gone and lobby controls are live immediately. `lastResult` holds the frozen standings and is cleared by the next `startGame`; the browser renders it at `/r/:code/result` with no extra wire state.
 - **Empty Room** — no connected Operators for 10 minutes — is destroyed, and a restart destroys every Room.
 
-## Protocol v2 (built beside v1)
+## Protocol v2 (spoken by the server)
 
-`@kot/protocol` exports v2 as the `v2` namespace, plus named types (`SnapshotV2`, `CommandV2`, `Decision`, `DecisionResponse`, `PrivateView`). v2 shares `normalizeRoomCode` with v1 and the server. Until `IDA-29` adopts it, the server and web keep using the v1 names above; no process speaks both versions at runtime.
+`@kot/protocol` exports v2 as the `v2` namespace, plus named types (`SnapshotV2`, `CommandV2`, `Decision`, `DecisionResponse`, `PrivateView`). v2 shares `normalizeRoomCode` and the join close codes with v1. The server speaks v2; the web client still uses the v1 names above until `IDA-30`, and no process speaks both versions at runtime.
 
 ### Envelope
 
 ```ts
 type CommandV2 = { expectedVersion: number } & (
-  | /* the v1 Room and Game Commands */
+  | /* the v1 Room and Game Commands, except the additions below */
+  | { type: "buy"; slot: 0 | 1 | 2; energy?: number } // Battery Monster load
   | { type: "answerDecision"; decisionId: string; response: "stay" | "leave" }
 );
 
@@ -298,7 +299,9 @@ type Decision = {
 };
 ```
 
-Every Decision is public in `game.decisions`, carries its own absolute deadline, and lists the responses it allows (ADR-0023). Yield decisions keep the 30-second clock; the web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands.
+Every Decision is public in `game.decisions`, carries its own absolute deadline, and lists the responses it allows (ADR-0023). Yield decisions keep the 30-second mandatory clock; an unanswered Decision defaults to `stay`. The server also exposes the 15-second optional class for v2.1 reactions, which will default to pass. The web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands.
+
+Room rules differ from the v1 section only in size: `startGame` needs 2–6 occupied Seats (every Seat claimed and Ready), and Rooms hold six Seats. A seventh join is `room_full`; `kick` stays lobby-only and `buy` may carry the Battery Monster's `energy` load.
 
 ### Redaction and errors
 

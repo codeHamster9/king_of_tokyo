@@ -13,10 +13,13 @@ import {
  * no dependency: it must be safe for the browser to import at runtime.
  */
 
-export type { Face, Place, Version } from "./common.js";
+export type { CloseReason, Face, Place, Version } from "./common.js";
 export {
+  CLOSE_CODES,
   CROCKFORD_ALPHABET,
   cardIdSchema,
+  closeDetails,
+  closeReasonForCode,
   FACES,
   faceSchema,
   isoDateTimeSchema,
@@ -190,37 +193,10 @@ export type SnapshotMessage = Extract<ServerMessage, { type: "snapshot" }>;
 export type ErrorMessage = Extract<ServerMessage, { type: "error" }>;
 
 /**
- * Join failures reject the WebSocket, not a Command. The close frames carry
- * these codes so the browser can show the reason from `v1-screens.md`.
- */
-export const CLOSE_CODES = {
-  unknown_room: { code: 4404, reason: "unknown_room" },
-  token_revoked: { code: 4403, reason: "token_revoked" },
-  room_full: { code: 4409, reason: "room_full" },
-  game_in_progress: { code: 4410, reason: "game_in_progress" },
-} as const;
-
-export type CloseReason = keyof typeof CLOSE_CODES;
-
-export function closeDetails(reason: CloseReason): { code: number; reason: string } {
-  return CLOSE_CODES[reason];
-}
-
-/** The fatal join reason for an application close code, or null if reconnectable. */
-export function closeReasonForCode(code: number): CloseReason | null {
-  for (const [reason, details] of Object.entries(CLOSE_CODES)) {
-    if (details.code === code) {
-      return reason as CloseReason;
-    }
-  }
-  return null;
-}
-
-/**
- * Protocol v2 is exposed next to v1 until the server adopts it (`IDA-29`).
+ * Protocol v2 is what the server speaks since `IDA-29`. The v1 names above
+ * stay exported only so the web client keeps compiling until `IDA-30`.
  * Everything version-specific lives in the `v2` namespace and the `*V2`
- * named types; the v1 names above stay untouched so the server and web keep
- * compiling.
+ * named types.
  */
 export type {
   AnswerDecisionCommand,
@@ -228,6 +204,7 @@ export type {
   Decision,
   DecisionKind,
   DecisionResponse,
+  ErrorCode as ErrorCodeV2,
   GameView as GameViewV2,
   MonsterView as MonsterViewV2,
   PrivateView,

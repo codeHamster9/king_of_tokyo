@@ -1,5 +1,6 @@
-import { BASE_V1 } from "@kot/content";
+import { BASE_V2 } from "@kot/content";
 import type { GameState } from "@kot/engine";
+import { v2 } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";
 import { buildSnapshot } from "../src/snapshot.js";
@@ -14,7 +15,7 @@ function roomWithGame(): Room {
   room.phase = "playing";
   room.gameNumber = 1;
   const game: GameState = {
-    contentPack: BASE_V1.id,
+    contentPack: BASE_V2.id,
     monsters: [
       {
         seat: 0,
@@ -44,7 +45,25 @@ function roomWithGame(): Room {
     phase: "awaitingYield",
     dice: ["1", "energy", "smash"],
     rollsUsed: 2,
-    prompt: { id: "yield-2-1", seat: 1, kind: "yield", attack: 3, wounds: 2 },
+    prompt: {
+      id: "yield-2-1",
+      seat: 1,
+      kind: "yield",
+      attack: 3,
+      wounds: 2,
+    },
+    decisions: [
+      {
+        id: "yield-2-1",
+        seat: 1,
+        kind: "yield",
+        attack: 3,
+        wounds: 2,
+        place: "city",
+      },
+    ],
+    yieldLeaves: [],
+    yieldVacated: [],
     shop: ["card.heal", null, "card.tanks"],
     deck: SECRET_DECK,
     discard: ["card.fire-blast"],
@@ -52,18 +71,18 @@ function roomWithGame(): Room {
     eliminations: [],
   };
   room.game = game;
-  room.promptDeadline = "2026-11-30T12:00:30.000Z";
+  room.decisionDeadlines.set("yield-2-1", "2026-11-30T12:00:30.000Z");
   room.seats[1].sockets.add({ send: () => {}, close: () => {} });
   room.seats[1].token = "tok_two";
   return room;
 }
 
 function options() {
-  return { contentPack: BASE_V1.id, pack: BASE_V1 };
+  return { pack: BASE_V2 };
 }
 
-describe("snapshot projection", () => {
-  it("copies the public Game and omits the deck and tokens", () => {
+describe("snapshot projection v2", () => {
+  it("copies the public Game and omits the deck, tokens, and private data outside `you`", () => {
     const room = roomWithGame();
     const snapshot = buildSnapshot(room, 0, NOW, options());
     const serialized = JSON.stringify(snapshot);
@@ -73,14 +92,23 @@ describe("snapshot projection", () => {
     expect(serialized).not.toContain(SECRET_TOKEN);
     expect(serialized).not.toContain("tok_two");
     expect(serialized).not.toMatch(/"deck"/);
+    expect(serialized).not.toMatch(/"prompt"/);
     expect(snapshot.game?.shop).toEqual(["card.heal", null, "card.tanks"]);
     expect(snapshot.room.code).toBe("ABC123");
-    expect(snapshot.contentPack).toBe("base-v1");
+    expect(snapshot.contentPack).toBe("base-v2");
+    expect(snapshot.room.seats).toHaveLength(6);
   });
 
-  it("carries the acting Seat's display values and the Prompt's Attack and Wounds", () => {
+  it("always parses against the v2 Snapshot schema", () => {
+    const playing = buildSnapshot(roomWithGame(), 0, NOW, options());
+    const lobby = buildSnapshot(createRoom("ABC123", SECRET_TOKEN, NOW), 0, NOW, options());
+
+    expect(v2.snapshotSchema.safeParse(playing).success).toBe(true);
+    expect(v2.snapshotSchema.safeParse(lobby).success).toBe(true);
+  });
+
+  it("carries the acting Seat's display values and the Decision payload and deadline", () => {
     const room = roomWithGame();
-    // Seat 0 has Armor Plating only, so its Shop costs are the printed costs.
     room.game = {
       ...room.game,
       shop: ["card.heal", null, "card.tanks"],
@@ -91,11 +119,19 @@ describe("snapshot projection", () => {
     expect(snapshot.game?.diceCount).toBe(6);
     expect(snapshot.game?.throwsPerTurn).toBe(3);
     expect(snapshot.game?.shopCosts).toEqual([3, null, 4]);
-    expect(snapshot.game?.prompt?.attack).toBe(3);
-    expect(snapshot.game?.prompt?.wounds).toBe(2);
+    expect(snapshot.game?.decisions).toEqual([
+      {
+        id: "yield-2-1",
+        seat: 1,
+        kind: "yield",
+        deadline: "2026-11-30T12:00:30.000Z",
+        payload: { attack: 3, wounds: 2, place: "city" },
+        responses: ["stay", "leave"],
+      },
+    ]);
   });
 
-  it("personalizes only `you`", () => {
+  it("personalizes only `you` and nests hidden knowledge in `you.private`", () => {
     const room = roomWithGame();
     const first = buildSnapshot(room, 0, NOW, options());
     const second = buildSnapshot(room, 1, NOW, options());
@@ -104,15 +140,19 @@ describe("snapshot projection", () => {
       seat: 0,
       isHost: true,
       isYourTurn: true,
-      canAnswerPrompt: false,
+      canAnswerDecision: false,
+      private: { peekedCardIds: [] },
     });
     expect(second.you).toEqual({
       seat: 1,
       isHost: false,
       isYourTurn: false,
-      canAnswerPrompt: true,
+      canAnswerDecision: true,
+      private: { peekedCardIds: [] },
     });
     expect({ ...first, you: null }).toEqual({ ...second, you: null });
+    expect(first.room).not.toHaveProperty("private");
+    expect(first.game).not.toHaveProperty("private");
   });
 
   it("shows connected per Seat and a null Game in the lobby", () => {
@@ -121,7 +161,7 @@ describe("snapshot projection", () => {
 
     expect(snapshot.game).toBeNull();
     expect(snapshot.room.phase).toBe("lobby");
-    expect(snapshot.room.seats).toHaveLength(4);
+    expect(snapshot.room.seats).toHaveLength(6);
     expect(snapshot.room.seats[0]).toEqual({
       seat: 0,
       occupied: true,
@@ -132,17 +172,17 @@ describe("snapshot projection", () => {
     expect(snapshot.room.seats[1]?.occupied).toBe(false);
   });
 
-  it("stamps the prompt deadline in ISO form", () => {
+  it("stamps the server time and the policy-owned Decision deadline", () => {
     const room = roomWithGame();
     const snapshot = buildSnapshot(room, 0, NOW, options());
     expect(snapshot.serverTime).toBe("2026-11-30T12:00:00.000Z");
-    expect(snapshot.game?.prompt?.deadline).toBe("2026-11-30T12:00:30.000Z");
+    expect(snapshot.game?.decisions[0]?.deadline).toBe("2026-11-30T12:00:30.000Z");
   });
 
-  it("falls back to serverTime rather than re-deriving the Yield policy", () => {
+  it("falls back to serverTime rather than re-deriving the 30 s rule", () => {
     const room = roomWithGame();
-    room.promptDeadline = null;
+    room.decisionDeadlines.clear();
     const snapshot = buildSnapshot(room, 0, NOW, options());
-    expect(snapshot.game?.prompt?.deadline).toBe(snapshot.serverTime);
+    expect(snapshot.game?.decisions[0]?.deadline).toBe(snapshot.serverTime);
   });
 });

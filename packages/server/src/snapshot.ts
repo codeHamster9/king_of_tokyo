@@ -1,11 +1,10 @@
-import type { ContentPack } from "@kot/engine";
-import { diceCount, effectiveCardCost, type GameState, throwsPerTurn } from "@kot/engine";
-import type { GameView, MonsterView, ResultView, RoomView, Snapshot } from "@kot/protocol";
+import type { ContentPack, Decision as EngineDecision, GameState } from "@kot/engine";
+import { diceCount, effectiveCardCost, throwsPerTurn } from "@kot/engine";
+import { v2 } from "@kot/protocol";
 import type { Room } from "./rooms.js";
 import { seatIsConnected } from "./rooms.js";
 
 export interface SnapshotOptions {
-  contentPack: string;
   /** The same pack the Game was created from; needed for display values. */
   pack: ContentPack;
 }
@@ -19,27 +18,29 @@ function isActiveGame(game: GameState | null): game is ActiveGame {
 /**
  * Copies the public projection, omits the deck, and adds one viewer's `you`
  * block (docs/protocol.md § Redaction). The deck order and Tokens never cross
- * this function.
+ * this function; a Decision's deadline comes from the Room's policy clock and
+ * the viewer's hidden knowledge only from `you.private`.
  */
 export function buildSnapshot(
   room: Room,
   viewerSeat: number,
   now: number,
   options: SnapshotOptions,
-): Snapshot {
+): v2.Snapshot {
   const game = isActiveGame(room.game) ? room.game : null;
+  const serverTime = new Date(now).toISOString();
 
   return {
     version: room.version,
-    serverTime: new Date(now).toISOString(),
-    contentPack: room.game?.contentPack ?? options.contentPack,
+    serverTime,
+    contentPack: v2.CONTENT_PACK,
     room: buildRoomView(room),
-    game: game === null ? null : buildGameView(game, room, now, options),
+    game: game === null ? null : buildGameView(game, room, serverTime, options),
     you: buildYouView(room, game, viewerSeat),
   };
 }
 
-function buildRoomView(room: Room): RoomView {
+function buildRoomView(room: Room): v2.RoomView {
   return {
     code: room.code,
     phase: room.phase,
@@ -56,7 +57,7 @@ function buildRoomView(room: Room): RoomView {
   };
 }
 
-function buildResultView(result: NonNullable<Room["lastResult"]>): ResultView {
+function buildResultView(result: NonNullable<Room["lastResult"]>): v2.ResultView {
   return {
     winnerSeat: result.winnerSeat,
     standings: result.standings.map((standing) => ({
@@ -72,22 +73,9 @@ function buildResultView(result: NonNullable<Room["lastResult"]>): ResultView {
 function buildGameView(
   game: ActiveGame,
   room: Room,
-  now: number,
+  serverTime: string,
   options: SnapshotOptions,
-): GameView {
-  const prompt =
-    game.prompt === null
-      ? null
-      : {
-          id: game.prompt.id,
-          seat: game.prompt.seat,
-          kind: game.prompt.kind,
-          // Policy owns the deadline; never re-derive the 30 s rule here.
-          deadline: room.promptDeadline ?? new Date(now).toISOString(),
-          attack: game.prompt.attack,
-          wounds: game.prompt.wounds,
-        };
-
+): v2.GameView {
   const actingSeat = game.turn.seat;
   return {
     phase: game.phase,
@@ -98,7 +86,9 @@ function buildGameView(
     diceCount: diceCount(game, actingSeat, options.pack),
     rollsUsed: game.rollsUsed,
     throwsPerTurn: throwsPerTurn(game, actingSeat, options.pack),
-    prompt,
+    decisions: (game.decisions ?? []).map((decision) =>
+      buildDecisionView(decision, room, serverTime),
+    ),
     shop: [...game.shop],
     shopCosts: game.shop.map((cardId) =>
       cardId === null ? null : effectiveCardCost(game, actingSeat, cardId, options.pack),
@@ -108,7 +98,23 @@ function buildGameView(
   };
 }
 
-function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
+function buildDecisionView(decision: EngineDecision, room: Room, serverTime: string): v2.Decision {
+  return {
+    id: decision.id,
+    seat: decision.seat,
+    kind: decision.kind,
+    // Policy owns the deadline; never re-derive the 30 s rule here.
+    deadline: room.decisionDeadlines.get(decision.id) ?? serverTime,
+    payload: {
+      attack: decision.attack,
+      wounds: decision.wounds,
+      place: decision.place,
+    },
+    responses: ["stay", "leave"],
+  };
+}
+
+function buildMonsterView(monster: GameState["monsters"][number]): v2.MonsterView {
   return {
     seat: monster.seat,
     monsterId: monster.monsterId,
@@ -122,11 +128,14 @@ function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
   };
 }
 
-function buildYouView(room: Room, game: GameState | null, viewerSeat: number): Snapshot["you"] {
+function buildYouView(room: Room, game: GameState | null, viewerSeat: number): v2.YouView {
+  const decisions = game?.decisions ?? [];
   return {
     seat: viewerSeat,
     isHost: room.hostSeat === viewerSeat,
     isYourTurn: game !== null && game.turn.seat === viewerSeat,
-    canAnswerPrompt: game !== null && game.prompt !== null && game.prompt.seat === viewerSeat,
+    canAnswerDecision: decisions.some((decision) => decision.seat === viewerSeat),
+    // v2.0 has no hidden knowledge; v2.1 fills this from the engine's peeks.
+    private: { peekedCardIds: [] },
   };
 }

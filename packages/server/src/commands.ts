@@ -1,6 +1,6 @@
 import type { ContentPack, Command as EngineCommand, GameSeat, GameState, Rng } from "@kot/engine";
 import { createGame, eliminateMonster, step } from "@kot/engine";
-import type { Command, ErrorCode } from "@kot/protocol";
+import type { CommandV2 as Command, ErrorCodeV2 as ErrorCode } from "@kot/protocol";
 import type { Room, SocketLike } from "./rooms.js";
 import { clearSeat, occupiedSeats, passHostClockwise, seatIsConnected } from "./rooms.js";
 
@@ -23,7 +23,7 @@ const ROOM_COMMANDS: ReadonlySet<Command["type"]> = new Set([
 
 /**
  * The single synchronous write path (docs/state.md):
- * authorize → version check → apply/step → version++ → settle a crown.
+ * version check → authorize → apply/step → version++ → settle a crown.
  * The caller reconciles policy and broadcasts after this returns.
  */
 export function applyCommand(
@@ -124,8 +124,8 @@ function authorizeStart(room: Room, seat: number): Denial | null {
     return deny("not_host", "only the Host can start the Game");
   }
   const occupied = occupiedSeats(room);
-  if (occupied.length < 2 || occupied.length > 4) {
-    return deny("illegal_phase", "a Game needs 2–4 Operators");
+  if (occupied.length < 2 || occupied.length > room.seats.length) {
+    return deny("illegal_phase", "a Game needs 2–6 Operators");
   }
   for (const index of occupied) {
     const record = room.seats[index];
@@ -145,15 +145,18 @@ function authorizeGame(room: Room, seat: number, command: Command): Denial | nul
     return deny("illegal_phase", "no Game is running");
   }
 
-  if (command.type === "answerPrompt") {
-    if (game.phase !== "awaitingYield" || game.prompt === null) {
-      return deny("unknown_prompt", "no Prompt is open");
+  if (command.type === "answerDecision") {
+    if (game.phase !== "awaitingYield") {
+      return deny("unknown_decision", "no Decision is open");
     }
-    if (command.promptId !== game.prompt.id) {
-      return deny("unknown_prompt", "that Prompt is no longer open");
+    const decision = (game.decisions ?? []).find(
+      (candidate) => candidate.id === command.decisionId,
+    );
+    if (decision === undefined) {
+      return deny("unknown_decision", "that Decision is no longer open");
     }
-    if (game.prompt.seat !== seat) {
-      return deny("not_your_turn", "the Prompt belongs to another Seat");
+    if (decision.seat !== seat) {
+      return deny("not_your_turn", "the Decision belongs to another Seat");
     }
     return null;
   }
@@ -262,18 +265,27 @@ function applyGameCommand(
 }
 
 /**
- * A Yield clock event: re-check the Prompt is still the live one, then apply
- * `stay` through the engine and the same versioned path.
+ * A Decision deadline: re-check that the Decision is still pending, then apply
+ * `stay` for its Seat through the engine and the same versioned path. Several
+ * Decisions may be pending; only this one is answered (ADR-0023).
  */
-export function applyYieldTimeout(room: Room, promptId: string, context: ApplyContext): boolean {
+export function applyDecisionTimeout(
+  room: Room,
+  decisionId: string,
+  context: ApplyContext,
+): boolean {
   const game = room.game;
-  if (game === null || game.phase !== "awaitingYield" || game.prompt?.id !== promptId) {
+  if (game === null || game.phase !== "awaitingYield" || game.result !== null) {
+    return false;
+  }
+  const decision = (game.decisions ?? []).find((candidate) => candidate.id === decisionId);
+  if (decision === undefined) {
     return false;
   }
 
   const next = step(
     game,
-    { type: "answerPrompt", seat: game.prompt.seat, promptId, choice: "stay" },
+    { type: "answerDecision", seat: decision.seat, decisionId, response: "stay" },
     context.contentPack,
     context.rng,
   );
@@ -325,15 +337,20 @@ function translate(command: Command, seat: number): EngineCommand {
       return { type: "roll", seat, reroll: command.reroll };
     case "commitRoll":
       return { type: "commitRoll", seat };
-    case "answerPrompt":
+    case "answerDecision":
       return {
-        type: "answerPrompt",
+        type: "answerDecision",
         seat,
-        promptId: command.promptId,
-        choice: command.choice,
+        decisionId: command.decisionId,
+        response: command.response,
       };
     case "buy":
-      return { type: "buy", seat, slot: command.slot };
+      return {
+        type: "buy",
+        seat,
+        slot: command.slot,
+        ...(command.energy === undefined ? {} : { energy: command.energy }),
+      };
     case "sweep":
       return { type: "sweep", seat };
     case "endTurn":
@@ -351,8 +368,8 @@ function unchangedError(command: Command): { code: ErrorCode; message: string } 
     case "buy":
     case "sweep":
       return { code: "illegal_purchase", message: "that purchase is not legal" };
-    case "answerPrompt":
-      return { code: "unknown_prompt", message: "that Prompt is no longer open" };
+    case "answerDecision":
+      return { code: "unknown_decision", message: "that Decision is no longer open" };
     default:
       return { code: "illegal_phase", message: "that Command is not legal now" };
   }
@@ -363,7 +380,7 @@ function settleCrown(room: Room, game: GameState): void {
   room.lastResult = game.result;
   room.game = null;
   room.phase = "lobby";
-  room.promptDeadline = null;
+  room.decisionDeadlines.clear();
   for (const seat of room.seats) {
     seat.ready = false;
   }
