@@ -219,7 +219,21 @@ export interface MonsterState {
   readonly place: Place;
   /** Card ids in acquisition order. */
   readonly keeps: readonly string[];
+  /**
+   * Energy held on a Battery Monster Keep (ADR-0016 `energyBank`). Optional so
+   * v1-shaped fixtures keep compiling.
+   */
+  readonly energyBank?: EnergyBankState | undefined;
   readonly eliminated: boolean;
+}
+
+/** Energy loaded onto a Battery Monster Keep, matched by the bank. */
+export interface EnergyBankState {
+  readonly cardId: string;
+  /** Energy still held on the card. */
+  readonly energy: number;
+  /** Energy taken off at the start of each of the owner's turns. */
+  readonly perTurn: number;
 }
 
 export interface TurnState {
@@ -236,7 +250,10 @@ export interface YieldPrompt {
   readonly kind: "yield";
   /** The raw Smash/Attack size that caused the Wound. */
   readonly attack: number;
-  /** Life Points the defender actually lost to that Attack. */
+  /**
+   * Life Points the defender actually lost to that Attack, or the amount it
+   * would lose by staying when Jets defers the Wound until the answer.
+   */
   readonly wounds: number;
 }
 
@@ -292,6 +309,11 @@ export interface GameState {
    * until the last Decision answers, then the batch resolves as a set.
    */
   readonly yieldLeaves?: readonly number[];
+  /**
+   * v2: Tokyo Places vacated by a deferred Wound's elimination (Jets). Entry
+   * treats them exactly like a Yield for choosing the attacker's Place.
+   */
+  readonly yieldVacated?: readonly Place[];
   /** Three slots; `null` when the deck is empty. */
   readonly shop: readonly (string | null)[];
   readonly deck: readonly string[];
@@ -322,5 +344,14 @@ export type Command =
       readonly response: YieldResponse;
     }
   | { readonly type: "endTurn"; readonly seat?: number }
-  | { readonly type: "buy"; readonly seat?: number; readonly slot: number }
+  | {
+      readonly type: "buy";
+      readonly seat?: number;
+      readonly slot: number;
+      /**
+       * Battery Monster only: Energy to load from the reserve onto the card.
+       * The bank matches it. Omitted means 0.
+       */
+      readonly energy?: number;
+    }
   | { readonly type: "sweep"; readonly seat?: number };

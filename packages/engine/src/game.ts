@@ -12,6 +12,7 @@ import type {
   Place,
   Rng,
   Standing,
+  TriggerCondition,
   YieldPrompt,
   YieldResponse,
 } from "./types.js";
@@ -69,6 +70,7 @@ export function createGame(seats: readonly GameSeat[], pack: ContentPack, rng: R
     prompt: null,
     decisions: [],
     yieldLeaves: [],
+    yieldVacated: [],
     shop: shop.shop,
     deck: shop.deck,
     discard: [],
@@ -85,9 +87,9 @@ export function step(game: GameState, command: Command, pack: ContentPack, rng: 
     case "commitRoll":
       return commitRoll(game, command, pack);
     case "answerPrompt":
-      return answerPrompt(game, command);
+      return answerPrompt(game, command, pack);
     case "answerDecision":
-      return answerDecision(game, command);
+      return answerDecision(game, command, pack);
     case "endTurn":
       return endTurn(game, command);
     case "buy":
@@ -109,12 +111,7 @@ function roll(
   pack: ContentPack,
   rng: Rng,
 ): GameState {
-  if (
-    game.phase !== "awaitingRoll" ||
-    game.result !== null ||
-    !actsAs(command, game.turn.seat) ||
-    game.rollsUsed >= throwsPerTurn(game, game.turn.seat, pack)
-  ) {
+  if (game.phase !== "awaitingRoll" || game.result !== null || !actsAs(command, game.turn.seat)) {
     return game;
   }
 
@@ -133,11 +130,45 @@ function roll(
     return game;
   }
   const reroll = [...command.reroll].sort((left, right) => left - right);
+  // Background Dweller: rerolling only the named face is free and unlimited.
+  const free = isFreeReroll(game, game.turn.seat, pack, reroll);
+  if (!free && game.rollsUsed >= throwsPerTurn(game, game.turn.seat, pack)) {
+    return game;
+  }
   const dice = [...game.dice];
   for (const index of reroll) {
     dice[index] = rollFace(rng);
   }
-  return { ...game, dice, rollsUsed: game.rollsUsed + 1 };
+  return { ...game, dice, rollsUsed: free ? game.rollsUsed : game.rollsUsed + 1 };
+}
+
+/** The faces a Keep lets this Monster reroll for free (Background Dweller). */
+function rerollableFaces(game: GameState, seat: number, pack: ContentPack): ReadonlySet<Face> {
+  const faces = new Set<Face>();
+  for (const effect of keptEffects(game, seat, pack)) {
+    if (effect.type === "rerollFaces") {
+      for (const face of effect.faces) {
+        faces.add(face);
+      }
+    }
+  }
+  return faces;
+}
+
+function isFreeReroll(
+  game: GameState,
+  seat: number,
+  pack: ContentPack,
+  reroll: readonly number[],
+): boolean {
+  const faces = rerollableFaces(game, seat, pack);
+  if (faces.size === 0) {
+    return false;
+  }
+  return reroll.every((index) => {
+    const face = game.dice[index];
+    return face !== undefined && faces.has(face);
+  });
 }
 
 function rollFace(rng: Rng): Face {
@@ -182,7 +213,12 @@ function commitRoll(
 
 function buy(
   game: GameState,
-  command: { readonly type: "buy"; readonly seat?: number; readonly slot: number },
+  command: {
+    readonly type: "buy";
+    readonly seat?: number;
+    readonly slot: number;
+    readonly energy?: number;
+  },
   pack: ContentPack,
 ): GameState {
   if (
@@ -211,10 +247,23 @@ function buy(
     return game;
   }
 
+  // Battery Monster loads the reserve onto the card; the bank matches it.
+  const bank = definition.effects.find((effect) => effect.type === "energyBank");
+  const load = command.energy ?? 0;
+  if (!Number.isInteger(load) || load < 0) {
+    return game;
+  }
+  if (bank === undefined && load !== 0) {
+    return game;
+  }
+  if (load > buyer.energy - cost) {
+    return game;
+  }
+
   // The purchase is one atomic commit: pay, refill the slot, then resolve.
   let next = updateMonster(game, buyer.seat, (monster) => ({
     ...monster,
-    energy: monster.energy - cost,
+    energy: monster.energy - cost - load,
   }));
   next = refillShopSlot(next, command.slot);
 
@@ -222,6 +271,15 @@ function buy(
     next = updateMonster(next, buyer.seat, (monster) => ({
       ...monster,
       keeps: [...monster.keeps, cardId],
+      ...(bank === undefined
+        ? {}
+        : {
+            energyBank: {
+              cardId,
+              energy: load * 2,
+              perTurn: bank.perTurn,
+            },
+          }),
     }));
     next = applyCardEffects(next, buyer.seat, definition.effects, pack);
   } else {
@@ -332,9 +390,17 @@ export function eliminateMonster(game: GameState, seat: number): GameState {
       prompt: projectPrompt(remaining),
       decisions: remaining,
       yieldLeaves: remaining.length > 0 ? (next.yieldLeaves ?? []) : [],
+      yieldVacated: remaining.length > 0 ? (next.yieldVacated ?? []) : [],
     };
   } else if (next.prompt?.seat === seat) {
-    next = { ...next, phase: "buying", prompt: null, decisions: [], yieldLeaves: [] };
+    next = {
+      ...next,
+      phase: "buying",
+      prompt: null,
+      decisions: [],
+      yieldLeaves: [],
+      yieldVacated: [],
+    };
   }
 
   const lastStanding = finishIfLastStanding(next);
@@ -362,7 +428,11 @@ function advanceTurn(game: GameState): GameState {
     prompt: null,
     decisions: [],
     yieldLeaves: [],
+    yieldVacated: [],
   };
+
+  // Battery Monster pays out at the owner's start of turn, then empties.
+  next = payEnergyBank(next, nextSeat);
 
   // Starting a Turn in Tokyo scores; a Duel grants 1 Energy instead of 2 VP.
   const nextMonster = monsterAt(next, nextSeat);
@@ -373,6 +443,35 @@ function advanceTurn(game: GameState): GameState {
     );
   }
   return next;
+}
+
+/**
+ * Takes `perTurn` Energy off a Battery Monster at the owner's start of turn and
+ * discards the Keep once the card holds none. The bank matches every cube the
+ * buyer loaded, so the card starts with twice the load (ADR-0016).
+ */
+function payEnergyBank(game: GameState, seat: number): GameState {
+  const bank = monsterAt(game, seat).energyBank;
+  if (bank === undefined) {
+    return game;
+  }
+  const payout = Math.min(bank.perTurn, bank.energy);
+  let next = updateMonster(game, seat, (monster) => ({
+    ...monster,
+    energy: monster.energy + payout,
+  }));
+  if (payout < bank.energy) {
+    return updateMonster(next, seat, (monster) => ({
+      ...monster,
+      energyBank: { ...bank, energy: bank.energy - payout },
+    }));
+  }
+  next = updateMonster(next, seat, (monster) => ({
+    ...monster,
+    keeps: monster.keeps.filter((cardId) => cardId !== bank.cardId),
+    energyBank: undefined,
+  }));
+  return { ...next, discard: [...next.discard, bank.cardId] };
 }
 
 function nextLivingSeat(game: GameState, seat: number): number | null {
@@ -398,6 +497,7 @@ function answerPrompt(
     readonly promptId: string;
     readonly choice: "stay" | "leave";
   },
+  pack: ContentPack,
 ): GameState {
   const prompt = game.prompt;
   if (
@@ -414,7 +514,7 @@ function answerPrompt(
   if (game.decisions === undefined || game.decisions.length === 0) {
     return answerLegacyPrompt(game, prompt, command.choice);
   }
-  return answerYield(game, prompt.id, command.choice);
+  return answerYield(game, prompt.id, command.choice, pack);
 }
 
 function answerDecision(
@@ -425,8 +525,9 @@ function answerDecision(
     readonly decisionId: string;
     readonly response: YieldResponse;
   },
+  pack: ContentPack,
 ): GameState {
-  return answerYield(game, command.decisionId, command.response, command.seat);
+  return answerYield(game, command.decisionId, command.response, pack, command.seat);
 }
 
 /**
@@ -438,6 +539,7 @@ function answerYield(
   game: GameState,
   decisionId: string,
   response: YieldResponse,
+  pack: ContentPack,
   seat?: number,
 ): GameState {
   if (game.phase !== "awaitingYield" || game.result !== null) {
@@ -452,6 +554,12 @@ function answerYield(
   let next = game;
   if (response === "leave") {
     next = { ...next, yieldLeaves: [...(next.yieldLeaves ?? []), decision.seat] };
+  } else if (hasKeptEffect(next, decision.seat, pack, "noYieldDamage")) {
+    // Jets defers the Wound until the defender answers; staying takes it.
+    next = applyDeferredWound(next, decision.seat, decision.wounds);
+    if (monsterAt(next, decision.seat).eliminated) {
+      next = { ...next, yieldVacated: [...(next.yieldVacated ?? []), decision.place] };
+    }
   }
 
   const remaining = decisions.filter((candidate) => candidate.id !== decisionId);
@@ -479,25 +587,54 @@ function projectPrompt(decisions: readonly Decision[]): YieldPrompt | null {
 /** Resolves a completed Yield batch, then lets the attacker enter last. */
 function resolveYields(game: GameState): GameState {
   const leaves = game.yieldLeaves ?? [];
-  // The leavers still stand in their original Places, so pick the target first.
+  // The leavers still stand in their original Places; capture them before any
+  // Bay closure moves an occupant.
+  const vacated = [
+    ...leaves.map((seat) => monsterAt(game, seat).place),
+    ...(game.yieldVacated ?? []),
+  ].filter((place): place is "city" | "bay" => place === "city" || place === "bay");
+
+  // A deferred Wound may have eliminated a defender; close the Bay before entry.
+  let next = applyBayClosure(game);
+
   let target: Place | null = null;
-  if (leaves.length >= 2) {
+  if (vacated.length >= 2) {
     target = "city";
-  } else if (leaves.length === 1) {
-    const leaver = leaves[0];
-    target = leaver !== undefined && monsterAt(game, leaver).place === "bay" ? "bay" : "city";
+  } else if (vacated.length === 1) {
+    target = vacated[0] ?? null;
   }
 
-  let next = game;
   for (const seat of leaves) {
     next = updateMonster(next, seat, (monster) => ({ ...monster, place: "outside" }));
   }
 
+  const lastStanding = finishIfLastStanding(next);
+  if (lastStanding !== null) {
+    return lastStanding;
+  }
+
   const attacker = monsterAt(next, game.turn.seat);
-  if (target !== null && attacker.place === "outside" && !attacker.eliminated) {
+  if (
+    target !== null &&
+    attacker.place === "outside" &&
+    !attacker.eliminated &&
+    placeIsFree(next, target)
+  ) {
     next = grantEntry(next, attacker.seat, target);
   }
-  return { ...next, phase: "buying", prompt: null, decisions: [], yieldLeaves: [] };
+  return {
+    ...next,
+    phase: "buying",
+    prompt: null,
+    decisions: [],
+    yieldLeaves: [],
+    yieldVacated: [],
+  };
+}
+
+function placeIsFree(game: GameState, place: "city" | "bay"): boolean {
+  const occupied = game.monsters.some((monster) => !monster.eliminated && monster.place === place);
+  return !occupied && (place === "city" || bayIsOpen(game));
 }
 
 /** Answers a hand-built v1 state that has a Prompt but no v2 Decisions. */
@@ -543,21 +680,27 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
     if (count >= 3) vpGain += Number(value) + (count - 3);
   }
 
-  let next = updateMonster(game, roller.seat, (monster) => ({
-    ...monster,
-    vp: monster.vp + vpGain,
-    energy: monster.energy + energyGain,
-    life:
-      monster.place === "outside" ? Math.min(monster.maxLife, monster.life + hearts) : monster.life,
-  }));
+  let next = updateMonster(game, roller.seat, (monster) => {
+    const healing =
+      monster.place === "outside" && hearts > 0
+        ? hearts + passiveAmount(game, roller.seat, pack, "healBonus")
+        : 0;
+    return {
+      ...monster,
+      vp: monster.vp + vpGain,
+      energy: monster.energy + energyGain,
+      life: Math.min(monster.maxLife, monster.life + healing),
+    };
+  });
 
+  const attack = smash > 0 ? smash + attackBonus(game, roller.seat, pack) : 0;
   const wounded: { seat: number; lost: number }[] = [];
   const tokyoOccupied = next.monsters.some(
     (monster) => !monster.eliminated && (monster.place === "city" || monster.place === "bay"),
   );
   // A roller outside an empty Tokyo enters instead of damaging, Nova Breath included.
   const canDamage = rollerPlace !== "outside" || tokyoOccupied;
-  if (smash > 0 && canDamage) {
+  if (attack > 0 && canDamage) {
     const targets = next.monsters.filter(
       (monster) =>
         !monster.eliminated &&
@@ -565,7 +708,16 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
         (hitAll || isOtherSideOfTokyo(rollerPlace, monster.place)),
     );
     for (const target of targets) {
-      const wound = damageMonster(next, target.seat, smash, pack);
+      // Jets defers the Wound until the defender answers, so a lethal Attack can
+      // still be avoided by leaving Tokyo.
+      if (hasKeptEffect(next, target.seat, pack, "noYieldDamage")) {
+        const dealt = damageAfterReduction(next, target.seat, attack, pack);
+        if (dealt > 0) {
+          wounded.push({ seat: target.seat, lost: dealt });
+        }
+        continue;
+      }
+      const wound = damageMonster(next, target.seat, attack, pack);
       next = wound.game;
       if (wound.wounded && !monsterAt(next, target.seat).eliminated) {
         wounded.push({ seat: target.seat, lost: wound.lost });
@@ -593,7 +745,7 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
       id: `yield-${next.turn.number}-${defender.seat}`,
       seat: defender.seat,
       kind: "yield",
-      attack: smash,
+      attack,
       wounds: wounded.find((wound) => wound.seat === defender.seat)?.lost ?? 0,
       place: defender.place === "bay" ? "bay" : "city",
     }));
@@ -603,6 +755,7 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
       prompt: projectPrompt(decisions),
       decisions,
       yieldLeaves: [],
+      yieldVacated: [],
     };
   }
 
@@ -610,7 +763,7 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
   const tokyoStillOccupied = next.monsters.some(
     (monster) => !monster.eliminated && (monster.place === "city" || monster.place === "bay"),
   );
-  if (smash > 0 && rollerPlace === "outside" && !tokyoStillOccupied) {
+  if (attack > 0 && rollerPlace === "outside" && !tokyoStillOccupied) {
     next = enterTokyo(next, roller.seat);
   }
   return { ...next, phase: "buying", prompt: null };
@@ -638,13 +791,31 @@ function damageMonster(
   if (monster.eliminated) {
     return { game, wounded: false, lost: 0 };
   }
-  const reduction = passiveAmount(game, seat, pack, "damageReduction");
-  const dealt = Math.max(0, amount - reduction);
+  const dealt = damageAfterReduction(game, seat, amount, pack);
   if (dealt === 0) {
     return { game, wounded: false, lost: 0 };
   }
-  const life = Math.max(0, monster.life - dealt);
-  const lost = monster.life - life;
+  const next = loseLife(game, seat, dealt);
+  return { game: next, wounded: true, lost: Math.min(monster.life, dealt) };
+}
+
+/** The Life an instance would remove after Armor Plating. */
+function damageAfterReduction(
+  game: GameState,
+  seat: number,
+  amount: number,
+  pack: ContentPack,
+): number {
+  return Math.max(0, amount - passiveAmount(game, seat, pack, "damageReduction"));
+}
+
+/** Removes Life that already accounts for any reduction or prevention. */
+function loseLife(game: GameState, seat: number, amount: number): GameState {
+  const monster = monsterAt(game, seat);
+  if (monster.eliminated || amount <= 0) {
+    return game;
+  }
+  const life = Math.max(0, monster.life - amount);
   let next = updateMonster(game, seat, (current) =>
     life > 0
       ? { ...current, life }
@@ -654,7 +825,44 @@ function damageMonster(
     next = recordElimination(next, seat);
     next = discardKeeps(next, seat);
   }
-  return { game: next, wounded: true, lost };
+  return next;
+}
+
+/**
+ * A Jets defender's Wound was held back until its Yield answer. Staying applies
+ * the already-reduced damage; leaving waives it entirely.
+ */
+function applyDeferredWound(game: GameState, seat: number, amount: number): GameState {
+  return loseLife(game, seat, amount);
+}
+
+/** The Attack's extra damage from Keeps whose condition holds for the roller. */
+function attackBonus(game: GameState, seat: number, pack: ContentPack): number {
+  let total = 0;
+  for (const effect of keptEffects(game, seat, pack)) {
+    if (effect.type === "damageBonus" && conditionHolds(game, seat, effect.condition)) {
+      total += effect.amount;
+    }
+  }
+  return total;
+}
+
+/**
+ * Static conditions the base deck puts on a damage bonus. Only `inTokyo` is
+ * authored today; anything else is inert rather than silently true.
+ */
+function conditionHolds(
+  game: GameState,
+  seat: number,
+  condition: TriggerCondition | undefined,
+): boolean {
+  if (condition === undefined) {
+    return true;
+  }
+  if (condition.kind === "inTokyo") {
+    return monsterAt(game, seat).place !== "outside";
+  }
+  return false;
 }
 
 /** Resolves a card's typed effects once, in printed order. */
@@ -677,7 +885,13 @@ function applyCardEffects(
         next = updateMonster(next, seat, (monster) =>
           monster.eliminated
             ? monster
-            : { ...monster, life: Math.min(monster.maxLife, monster.life + effect.amount) },
+            : {
+                ...monster,
+                life: Math.min(
+                  monster.maxLife,
+                  monster.life + effect.amount + passiveAmount(next, seat, pack, "healBonus"),
+                ),
+              },
         );
         break;
       case "gainEnergy":
@@ -736,6 +950,13 @@ function applyCardEffects(
       case "rerollFaces":
       case "energyBank":
         break;
+      // Death from Above: every other Tokyo occupant leaves, then enter last.
+      case "forceYield":
+        next = forceYieldTokyo(next, seat);
+        break;
+      case "takeTokyo":
+        next = enterTokyo(next, seat);
+        break;
       // v2.1 data: authored and validated now, resolved by the trigger engine.
       case "trigger":
       case "activated":
@@ -750,12 +971,25 @@ function applyCardEffects(
       case "rerollOtherDie":
       case "peekDeck":
       case "refundKeep":
-      case "takeTokyo":
-      case "forceYield":
       case "healOther":
       case "gainVpPerEnergy":
       case "buyRevealed":
         break;
+    }
+  }
+  return next;
+}
+
+/** Every other Monster in Tokyo leaves without a Wound or a Decision. */
+function forceYieldTokyo(game: GameState, seat: number): GameState {
+  let next = game;
+  for (const monster of next.monsters) {
+    if (
+      monster.seat !== seat &&
+      !monster.eliminated &&
+      (monster.place === "city" || monster.place === "bay")
+    ) {
+      next = updateMonster(next, monster.seat, (current) => ({ ...current, place: "outside" }));
     }
   }
   return next;
@@ -787,7 +1021,7 @@ function keptEffects(game: GameState, seat: number, pack: ContentPack): CardEffe
   return effects;
 }
 
-type AmountEffectType = "diceCount" | "rerolls" | "costDelta" | "damageReduction";
+type AmountEffectType = "diceCount" | "rerolls" | "costDelta" | "damageReduction" | "healBonus";
 
 function passiveAmount(
   game: GameState,
@@ -817,6 +1051,7 @@ function effectAmount(effect: CardEffect): number {
     case "rerolls":
     case "costDelta":
     case "damageReduction":
+    case "healBonus":
       return effect.amount;
     case "othersLoseHalfEnergy":
     case "attacksHitAll":
@@ -826,7 +1061,6 @@ function effectAmount(effect: CardEffect): number {
     case "token":
     case "special":
     case "damageBonus":
-    case "healBonus":
     case "noYieldDamage":
     case "damageAttackable":
     case "damageNeighbours":
@@ -852,7 +1086,7 @@ function hasKeptEffect(
   game: GameState,
   seat: number,
   pack: ContentPack,
-  wanted: "attacksHitAll",
+  wanted: "attacksHitAll" | "noYieldDamage",
 ): boolean {
   return keptEffects(game, seat, pack).some((effect) => effect.type === wanted);
 }
@@ -862,7 +1096,11 @@ function discardKeeps(game: GameState, seat: number): GameState {
   if (monster.keeps.length === 0) {
     return game;
   }
-  const cleared = updateMonster(game, seat, (current) => ({ ...current, keeps: [] }));
+  const cleared = updateMonster(game, seat, (current) => ({
+    ...current,
+    keeps: [],
+    energyBank: undefined,
+  }));
   return { ...cleared, discard: [...cleared.discard, ...monster.keeps] };
 }
 
@@ -961,6 +1199,7 @@ function crown(game: GameState, winnerSeat: number | null): GameState {
     prompt: null,
     decisions: [],
     yieldLeaves: [],
+    yieldVacated: [],
     result: { winnerSeat, standings: standings(game, winnerSeat) },
   };
 }
