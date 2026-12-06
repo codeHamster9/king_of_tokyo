@@ -226,6 +226,35 @@ function extraTurnDecision(seat: number, id = "extra-1-0-0"): PendingDecision {
   };
 }
 
+function choiceDecision(seat: number, id = "choice-1-0-0"): PendingDecision {
+  return {
+    id,
+    seat,
+    kind: "choice",
+    payload: {
+      event: "otherRoll",
+      cardId: "card.psychic-probe",
+      triggerIndex: 0,
+      source: seat === 0 ? 1 : 0,
+      choice: "targetDie",
+      options: ["0", "1"],
+    },
+    responses: ["accept", "pass"],
+    default: "pass",
+  };
+}
+
+function mimicDecision(seat: number, id = "mimic-1-0-0"): PendingDecision {
+  return {
+    id,
+    seat,
+    kind: "mimic",
+    payload: { source: seat, options: ["card.armor-plating"], cost: 0 },
+    responses: ["accept", "pass"],
+    default: "pass",
+  };
+}
+
 let hub: RoomHub;
 
 beforeEach(() => {
@@ -358,6 +387,101 @@ describe("v2.1 Decision clocks", () => {
     vi.advanceTimersByTime(60_000);
     expect(room.version).toBe(version + 1);
     expect(tab.socket.frames.length).toBe(frames + 1);
+  });
+
+  it("defaults an unanswered choice Decision to pass after 15 s, once", () => {
+    const { room, hostToken } = createRoom(hub);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const host = clients[0];
+    if (host === undefined) {
+      throw new Error("missing host");
+    }
+
+    openPending(room, [choiceDecision(0)]);
+    const tab = connectSeat(hub, room, host.token);
+    const opened = tab.socket.latest();
+    const decision = opened.game?.decisions[0];
+    expect(decision?.kind).toBe("choice");
+    expect(Date.parse(decision?.deadline ?? "") - Date.parse(opened.serverTime)).toBe(15_000);
+
+    const version = room.version;
+    const frames = tab.socket.frames.length;
+
+    vi.advanceTimersByTime(14_999);
+    expect(room.version).toBe(version);
+    expect(room.game?.pendingDecisions).toHaveLength(1);
+
+    vi.advanceTimersByTime(1);
+    expect(room.version).toBe(version + 1);
+    expect(room.game?.pendingDecisions).toEqual([]);
+    expect(room.game?.phase).toBe("buying");
+    expect(tab.socket.frames.length).toBe(frames + 1);
+
+    vi.advanceTimersByTime(60_000);
+    expect(room.version).toBe(version + 1);
+    expect(tab.socket.frames.length).toBe(frames + 1);
+  });
+
+  it("defaults an unanswered Mimic offer to pass after 15 s", () => {
+    const { room, hostToken } = createRoom(hub);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const host = clients[0];
+    if (host === undefined) {
+      throw new Error("missing host");
+    }
+
+    openPending(room, [mimicDecision(0)]);
+    const tab = connectSeat(hub, room, host.token);
+    const opened = tab.socket.latest();
+    const decision = opened.game?.decisions[0];
+    expect(decision?.kind).toBe("mimic");
+    expect(Date.parse(decision?.deadline ?? "") - Date.parse(opened.serverTime)).toBe(15_000);
+
+    const version = room.version;
+
+    vi.advanceTimersByTime(15_000);
+    expect(room.version).toBe(version + 1);
+    expect(room.game?.pendingDecisions).toEqual([]);
+    expect(room.game?.phase).toBe("buying");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("times out a Choice in one Room without touching another Room's Yield", () => {
+    const first = createRoom(hub);
+    const firstClients = startGameWith(hub, first.room, 2, first.hostToken);
+    const firstHost = firstClients[0];
+    if (firstHost === undefined) {
+      throw new Error("missing first host");
+    }
+    openPending(first.room, [choiceDecision(0)]);
+    connectSeat(hub, first.room, firstHost.token);
+
+    const second = createRoom(hub);
+    reachCityDecision(hub, second.room, second.hostToken);
+
+    const firstVersion = first.room.version;
+    const secondVersion = second.room.version;
+    const secondDecision = second.room.game?.decisions?.[0];
+    expect(secondDecision?.kind).toBe("yield");
+
+    // The optional clock is shorter: it fires without releasing the Yield.
+    vi.advanceTimersByTime(15_000);
+    expect(first.room.version).toBe(firstVersion + 1);
+    expect(first.room.game?.pendingDecisions).toEqual([]);
+    expect(first.room.game?.phase).toBe("buying");
+    expect(second.room.version).toBe(secondVersion);
+    expect((second.room.game?.decisions ?? []).map((decision) => decision.id)).toEqual([
+      secondDecision?.id,
+    ]);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // The mandatory clock fires on its own 30 s mark.
+    vi.advanceTimersByTime(15_000);
+    expect(second.room.version).toBe(secondVersion + 1);
+    expect(second.room.game?.decisions).toEqual([]);
+    expect(second.room.game?.phase).toBe("buying");
+    expect(first.room.version).toBe(firstVersion + 1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("runs one clock per Decision: 30 s for a Yield and 15 s for an optional pause", () => {

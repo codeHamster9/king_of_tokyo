@@ -397,6 +397,43 @@ function play(seed: number, count: number, steps: number): GameState {
   return playWith(seed, count, steps, pack);
 }
 
+/**
+ * Plays the trigger pack while answering every v2.1 pause with its documented
+ * default. A pause must never deadlock: the default removes it, the
+ * continuation resumes, and the invariants still hold.
+ */
+function playWithDefaults(seed: number, count: number, steps: number): GameState {
+  let game = createGame(seats(...MONSTER_IDS.slice(0, count)), triggerPack, createSeededRng(seed));
+  const rng = createSeededRng(seed ^ 0x5f3759df);
+  for (let index = 0; index < steps; index += 1) {
+    const decision = (game.pendingDecisions ?? [])[0];
+    if (decision !== undefined) {
+      expect(decision.responses).toContain(decision.default);
+      game = step(
+        game,
+        {
+          type: "answerDecision",
+          seat: decision.seat,
+          decisionId: decision.id,
+          response: decision.default,
+        },
+        triggerPack,
+        rng,
+      );
+      expect(game.pendingDecisions?.some((candidate) => candidate.id === decision.id)).toBe(false);
+      assertInvariants(game, triggerPack);
+      continue;
+    }
+    const command = commandFor(game, index, triggerPack);
+    if (command === null) {
+      break;
+    }
+    game = step(game, command, triggerPack, rng);
+    assertInvariants(game, triggerPack);
+  }
+  return game;
+}
+
 export function assertInvariants(game: GameState, contentPack: ContentPack = pack): void {
   expect(game.monsters.length).toBeGreaterThanOrEqual(2);
   expect(game.monsters.length).toBeLessThanOrEqual(6);
@@ -512,6 +549,20 @@ describe("Game invariants", () => {
         fc.integer({ min: 1, max: 90 }),
         (seed, count, steps) => {
           playWith(seed, count, steps, triggerPack);
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+
+  it("resumes every v2.1 pause by applying its documented default", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 2 ** 31 - 1 }),
+        fc.integer({ min: 2, max: 6 }),
+        fc.integer({ min: 1, max: 120 }),
+        (seed, count, steps) => {
+          playWithDefaults(seed, count, steps);
         },
       ),
       { numRuns: 60 },

@@ -256,18 +256,19 @@ function commitRoll(
   // Psychic Probe and any other `otherRoll` reactor answer before the dice
   // resolve (ADR-0026); the resolve then resumes from the stored continuation.
   const reactions = otherRollDecisions(game, pack);
-  if (reactions.length > 0) {
+  if (reactions.decisions.length > 0) {
     return settle(
       {
-        ...game,
-        pendingDecisions: [...(game.pendingDecisions ?? []), ...reactions],
+        ...reactions.game,
+        pendingDecisions: [...(game.pendingDecisions ?? []), ...reactions.decisions],
         resume: [...(game.resume ?? []), { kind: "resolveRoll", seat: game.turn.seat }],
       },
       pack,
       rng,
     );
   }
-  return settle(resolveRoll(game, pack, rng), pack, rng);
+  // A reaction without a pause can still mutate the Game before the resolve.
+  return settle(resolveRoll(reactions.game, pack, rng), pack, rng);
 }
 
 function buy(
@@ -1545,9 +1546,20 @@ function queueMimicChange(game: GameState, seat: number, pack: ContentPack): Gam
   return queueMimic(game, seat, pack, 1);
 }
 
-/** Psychic Probe and friends may pause a roll before it resolves. */
-function otherRollDecisions(game: GameState, pack: ContentPack): PendingDecision[] {
+/**
+ * Psychic Probe and friends may pause a roll before it resolves. Returns the
+ * mutated Game (non-pause effects apply immediately) and only the newly queued
+ * Decisions; the advanced `decisionSerial` must travel with them so the
+ * resumed resolve cannot mint a colliding id (ADR-0023).
+ */
+interface OtherRollResult {
+  readonly game: GameState;
+  readonly decisions: readonly PendingDecision[];
+}
+
+function otherRollDecisions(game: GameState, pack: ContentPack): OtherRollResult {
   let scratch = game;
+  const existing = game.pendingDecisions ?? [];
   for (const seat of triggerSeats(game, "otherRoll", game.turn.seat)) {
     const monster = game.monsters.find((candidate) => candidate.seat === seat);
     if (monster === undefined || monster.eliminated) {
@@ -1578,7 +1590,10 @@ function otherRollDecisions(game: GameState, pack: ContentPack): PendingDecision
       });
     }
   }
-  return [...(scratch.pendingDecisions ?? [])];
+  return {
+    game: scratch,
+    decisions: (scratch.pendingDecisions ?? []).slice(existing.length),
+  };
 }
 
 function pushPending(game: GameState, decision: PendingDecision): GameState {
