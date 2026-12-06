@@ -340,6 +340,57 @@ const CARDS: readonly CardDefinition[] = [
     ],
   },
   {
+    id: "fx.opportunist-two",
+    cost: 1,
+    kind: "keep",
+    effects: [
+      {
+        type: "trigger",
+        on: "reveal",
+        choice: { kind: "buyRevealed", optional: true },
+        effects: [{ type: "buyRevealed" }],
+      },
+    ],
+  },
+  {
+    id: "fx.probe-two",
+    cost: 1,
+    kind: "keep",
+    effects: [
+      {
+        type: "trigger",
+        on: "otherRoll",
+        choice: { kind: "targetDie", optional: true },
+        effects: [{ type: "rerollOtherDie", discardOn: "heart" }],
+      },
+    ],
+  },
+  {
+    id: "fx.eater-two",
+    cost: 1,
+    kind: "keep",
+    effects: [{ type: "trigger", on: "death", effects: [{ type: "gainVp", amount: 3 }] }],
+  },
+  {
+    id: "fx.tap",
+    cost: 1,
+    kind: "keep",
+    effects: [{ type: "trigger", on: "endOfTurn", effects: [{ type: "gainEnergy", amount: 1 }] }],
+  },
+  {
+    id: "fx.thrifty",
+    cost: 1,
+    kind: "keep",
+    effects: [
+      {
+        type: "trigger",
+        on: "endOfTurn",
+        condition: { kind: "energyAtMost", amount: 0 },
+        effects: [{ type: "gainVp", amount: 1 }],
+      },
+    ],
+  },
+  {
     id: "card.herd-culler",
     cost: 1,
     kind: "keep",
@@ -675,6 +726,17 @@ describe("buy and energy triggers", () => {
 });
 
 describe("death triggers", () => {
+  it("fires every living Eater clockwise from the dying Seat", () => {
+    let game = withMonster(newGame(3), 0, { keeps: ["card.eater-of-the-dead"] });
+    game = withMonster(game, 2, { keeps: ["fx.eater-two"] });
+    game = withMonster(game, 1, { place: "city", life: 1 });
+    game = commit(roll(game, ["smash", "1", "1", "1", "1", "1"]));
+    expect(monster(game, 1).eliminated).toBe(true);
+    // 3 VP from the five 1s, 1 for entering Tokyo, 3 from Eater.
+    expect(monster(game, 0).vp).toBe(7);
+    expect(monster(game, 2).vp).toBe(3);
+  });
+
   it("Eater of the Dead gains 3 VP when any Monster reaches 0 Life", () => {
     let game = withMonster(newGame(3), 0, { keeps: ["card.eater-of-the-dead"] });
     game = withMonster(game, 1, { place: "city", life: 1 });
@@ -713,6 +775,22 @@ describe("start-of-turn triggers", () => {
 });
 
 describe("end-of-turn triggers", () => {
+  it("resolves one Monster's Keeps in acquisition order", () => {
+    let energyFirst = withMonster(newGame(), 0, { keeps: ["fx.tap", "fx.thrifty"], energy: 0 });
+    energyFirst = { ...energyFirst, phase: "buying" };
+    energyFirst = endTurn(energyFirst, 0);
+    // Tap gains Energy first, so Thrifty's energyAtMost condition is false.
+    expect(monster(energyFirst, 0).energy).toBe(1);
+    expect(monster(energyFirst, 0).vp).toBe(0);
+
+    let vpFirst = withMonster(newGame(), 0, { keeps: ["fx.thrifty", "fx.tap"], energy: 0 });
+    vpFirst = { ...vpFirst, phase: "buying" };
+    vpFirst = endTurn(vpFirst, 0);
+    // Thrifty sees zero Energy first, then Tap gains it.
+    expect(monster(vpFirst, 0).energy).toBe(1);
+    expect(monster(vpFirst, 0).vp).toBe(1);
+  });
+
   it("Energy Hoarder scores 1 VP per 6 Energy", () => {
     let game = shopping(["card.energy-hoarder"], newGame(), 13);
     game = buy(game);
@@ -807,6 +885,35 @@ describe("roll-pattern triggers", () => {
 });
 
 describe("other-roll reactions", () => {
+  it("offers the pause only to other Monsters, clockwise from the roller", () => {
+    let game = withMonster(newGame(3), 0, { keeps: ["card.psychic-probe"] });
+    game = withMonster(game, 1, { keeps: ["fx.probe-two"] });
+    game = withMonster(game, 2, { keeps: ["fx.probe-two"] });
+    game = { ...game, turn: { seat: 2, number: 1 }, phase: "awaitingRoll", dice: [] };
+    game = roll(game, ["smash", "1", "1", "1", "1", "1"]);
+    game = step(game, { type: "commitRoll", seat: 2 }, content, scriptedRng());
+    expect(game.pendingDecisions?.map((decision) => decision.seat)).toEqual([0, 1]);
+    expect(game.pendingDecisions?.every((decision) => decision.kind === "choice")).toBe(true);
+  });
+
+  it("gives the reaction and the resumed roll-pattern pause distinct ids", () => {
+    let game = withMonster(newGame(3), 0, { keeps: ["card.psychic-probe"] });
+    game = withMonster(game, 2, { keeps: ["card.omnivore"] });
+    game = { ...game, turn: { seat: 2, number: 1 }, phase: "awaitingRoll", dice: [] };
+    game = roll(game, ["1", "2", "3", "heart", "energy", "smash"]);
+    game = step(game, { type: "commitRoll", seat: 2 }, content, scriptedRng());
+
+    const reaction = game.pendingDecisions?.[0];
+    expect(reaction).toMatchObject({ seat: 0, kind: "choice" });
+    game = decide(game, "pass");
+    // The resumed resolve must not reuse the reaction's id (ADR-0023).
+    expect(game.pendingDecisions?.[0]?.seat).toBe(2);
+    expect(game.pendingDecisions?.[0]?.id).not.toBe(reaction?.id);
+    game = decide(game, "pass");
+    expect(game.pendingDecisions).toEqual([]);
+    expect(game.phase).toBe("buying");
+  });
+
   it("Psychic Probe pauses the roll, rerolls one die, then resolves", () => {
     let game = withMonster(newGame(), 1, { keeps: ["card.psychic-probe"] });
     game = { ...game, phase: "awaitingRoll", dice: [] };
@@ -869,6 +976,31 @@ describe("other-roll reactions", () => {
     game = decide(game, "pass");
     expect(game.phase).toBe("buying");
     expect(monster(game, 1).life).toBe(10);
+  });
+});
+
+describe("reveal listeners", () => {
+  it("fires every living Opportunist clockwise from the buyer, wrapping Seats", () => {
+    let game = withMonster(newGame(3), 0, { keeps: ["card.opportunist"] });
+    game = withMonster(game, 2, { keeps: ["fx.opportunist-two"] });
+    game = {
+      ...game,
+      turn: { seat: 1, number: 1 },
+      phase: "buying",
+      shop: ["card.corner-store", null, null],
+      deck: ["card.even-bigger"],
+      discard: [],
+      pendingDecisions: [],
+      prompt: null,
+      resume: [],
+      monsters: game.monsters.map((monster) =>
+        monster.seat === 1 ? { ...monster, energy: 20 } : monster,
+      ),
+    };
+    game = step(game, { type: "buy", seat: 1, slot: 0 }, content, fixedRng);
+    // Clockwise from Seat 1: Seat 1 (no Opportunist), Seat 2, then Seat 0.
+    expect(game.pendingDecisions?.map((decision) => decision.seat)).toEqual([2, 0]);
+    expect(game.pendingDecisions?.every((decision) => decision.kind === "choice")).toBe(true);
   });
 });
 

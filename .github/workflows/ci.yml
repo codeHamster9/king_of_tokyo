@@ -19,7 +19,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
+      # Unit and integration tests are the gate; coverage is reported with no
+      # threshold (docs/v2-plan.md lock 20).
+      - run: pnpm test:coverage
       - run: pnpm build
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium

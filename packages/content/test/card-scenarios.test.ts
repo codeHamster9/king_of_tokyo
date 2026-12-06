@@ -677,12 +677,31 @@ const SCENARIOS: Record<string, Scenario> = {
   },
 };
 
+/** The card ids the matrix has no scenario for. Used by the gate itself. */
+function scenarioGaps(
+  cardIds: readonly string[],
+  scenarios: Readonly<Record<string, Scenario>>,
+): string[] {
+  return cardIds.filter((id) => scenarios[id] === undefined);
+}
+
 describe("base-v2 per-card scenario matrix", () => {
   it("has exactly one scenario for every card id", () => {
     const scenarioIds = Object.keys(SCENARIOS).sort();
     const cardIds = PACK.cards.map((card) => card.id).sort();
     expect(scenarioIds).toEqual(cardIds);
     expect(scenarioIds).toHaveLength(66);
+  });
+
+  it("fails on a gap: every card id without a scenario is reported", () => {
+    const cardIds = PACK.cards.map((card) => card.id);
+    const first = cardIds[0];
+    if (first === undefined) {
+      throw new Error("the pack has no cards");
+    }
+    const withGap: Record<string, Scenario> = { ...SCENARIOS };
+    delete withGap[first];
+    expect(scenarioGaps(cardIds, withGap)).toEqual([first]);
   });
 
   for (const card of PACK.cards) {
