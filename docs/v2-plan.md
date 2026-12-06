@@ -79,6 +79,13 @@ From the base-game fact sheet (`/tmp/opencode/kot-v2-research.md`, not committed
 - 44 missing cards need machinery v1 excluded: triggers, reactions, prompts,
   tokens, hidden information, transfer/copy, extra turns, revival.
 
+## Integration strategy
+
+v2 is built on a `v2` integration branch. Until the server adopts v2, the
+protocol and engine packages expose v2 next to v1 so every ticket keeps the
+four gates green. The server/web tickets remove the v1 path in the same change
+that adopts v2. No runtime dual-version support ships.
+
 ## ADRs
 
 - **ADR-0022** — v2 ships the complete base deck; supersedes ADR-0018.
