@@ -1,6 +1,7 @@
 # King of Tokyo — v2 plan
 
-Status: scope locked 2026-12-06. Protocol, UI, and content design still open.
+Status: **frozen** 2026-12-06. Implementation tracked in the Linear project
+**King of Tokyo — v2** (`P-IDA-3`), milestones `v2.0` and `v2.1`.
 v1 remains the shipped baseline on `v1-online`; v2 is a separate effort.
 
 ## Goal
@@ -63,6 +64,10 @@ scenario test, plus a multi-player Bay e2e. A documented card subset is not v2.
 | 15 | Hidden information lives in `you.private`; `game` stays identical for every recipient. |
 | 16 | Optional reactions get a 15 s clock and default to pass; mandatory choices keep the 30 s Yield clock. Both are per-class deployment constants. |
 | 17 | Triggers are typed data in the engine contract (`on`, optional condition, ordered effects); a few unique cards use named special primitives validated at load. No card code or scripting language in content. |
+| 18 | Six-Seat table is a responsive grid with an anchored own board and one Tokyo region holding City and Bay; Bay is hidden at 2–4 players. |
+| 19 | Decisions show one modal at a time, earliest deadline first, with a pending-count badge; public decisions are banners; optional reactions default to Pass. |
+| 20 | Release gates: a scenario test per card, trigger/property invariants, fake-timer tests per decision class, and a five-browser Bay e2e; coverage is reported, not gated. |
+| 21 | Ambiguous base rules follow ADR-0025: Bay closure scores no VP, both Yields resolve as a set, Death from Above enters City first, Underdog ties all gain, Healing Ray is healer-controlled. |
 
 ## Facts
 
@@ -74,13 +79,33 @@ From the base-game fact sheet (`/tmp/opencode/kot-v2-research.md`, not committed
 - 44 missing cards need machinery v1 excluded: triggers, reactions, prompts,
   tokens, hidden information, transfer/copy, extra turns, revival.
 
-## Open questions
+## ADRs
 
-- Six-Seat UI and Bay affordances.
-- How multiple pending decisions are presented to one Operator.
-- Test matrix and e2e scenarios for 5–6 players and both Tokyo places.
-- Which ADRs are superseded or amended: 0012 (single batch), 0017 (static cards),
-  0018 (supported subset).
-- Base-rule uncertainties still to rule on: Death from Above entry VP and which
-  Tokyo place it takes, Rooting for the Underdog ties, Healing Ray consent,
-  2nd-edition renames beyond the verified three.
+- **ADR-0022** — v2 ships the complete base deck; supersedes ADR-0018.
+- **ADR-0023** — decisions are generic, concurrent, and pause resolution; extends ADR-0012 and keeps ADR-0019's `you`-only personalization.
+- **ADR-0024** — trigger effects are typed data; supersedes ADR-0017.
+- **ADR-0025** — documented readings for ambiguous base rules.
+
+No open design questions.
+
+## Tickets
+
+**v2.0 — Tokyo and the table**
+
+- `IDA-25` Protocol v2 — six seats, generic decisions, private block
+- `IDA-26` Engine — 2–6 players and Tokyo Bay
+- `IDA-27` Content — complete base deck data and validation
+- `IDA-28` Engine — card resolution for the pause-point deck
+- `IDA-29` Server — six-seat Rooms and Decision clocks
+- `IDA-30` Web — six-seat lobby and table with City and Bay
+- `IDA-31` Release gate — five-browser Bay flow
+
+**v2.1 — Triggers and reactions**
+
+- `IDA-32` Engine — trigger and reaction engine
+- `IDA-33` Content — trigger cards, tokens, and specials
+- `IDA-34` Server — private peeks and reaction clocks
+- `IDA-35` Web — reaction UX, private peeks, and tokens
+- `IDA-36` Release gate — full card matrix and six-player e2e
+
+`IDA-24` (Duel start-of-turn reward) is the only v1 prerequisite; it blocks `IDA-26`.
