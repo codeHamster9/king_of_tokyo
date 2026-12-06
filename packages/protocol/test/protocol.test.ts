@@ -6,6 +6,8 @@ import {
   CROCKFORD_ALPHABET,
   closeReasonForCode,
   commandSchema,
+  DECISION_KINDS,
+  decisionSchema,
   errorCodeSchema,
   gameViewSchema,
   MAX_SEATS,
@@ -195,6 +197,78 @@ describe("decisions", () => {
     expect(gameViewSchema.safeParse({ ...snapshot.game, decisions }).success).toBe(false);
   });
 
+  it("accepts the v2.1 choice, mimic, and extra-turn kinds with their payloads", () => {
+    expect(DECISION_KINDS).toEqual(["yield", "choice", "mimic", "extraTurn"]);
+
+    const choice = {
+      id: "choice-2-0-1",
+      seat: 0,
+      kind: "choice" as const,
+      deadline: "2026-12-06T12:00:15.000Z",
+      payload: {
+        event: "startOfTurn" as const,
+        cardId: "card.psychic-probe",
+        triggerIndex: 0,
+        source: 1,
+        choice: "targetMonster" as const,
+        options: ["1"],
+      },
+      responses: ["accept", "pass"] as const,
+    };
+    const mimic = {
+      id: "mimic-2-0-2",
+      seat: 0,
+      kind: "mimic" as const,
+      deadline: "2026-12-06T12:00:15.000Z",
+      payload: { source: 0, options: ["card.armor-plating"], cost: 0 },
+      responses: ["accept", "pass"] as const,
+    };
+    const extraTurn = {
+      id: "extra-2-0-3",
+      seat: 0,
+      kind: "extraTurn" as const,
+      deadline: "2026-12-06T12:00:15.000Z",
+      payload: { source: 0, dicePenalty: 1, cardId: "card.freeze-time" },
+      responses: ["accept", "pass"] as const,
+    };
+
+    for (const decision of [choice, mimic, extraTurn]) {
+      expect(decisionSchema.safeParse(decision).success).toBe(true);
+    }
+
+    expect(
+      gameViewSchema.safeParse({
+        ...snapshot.game,
+        // Yields and v2.1 pauses coexist in the same list.
+        decisions: [...snapshot.game.decisions, choice, mimic, extraTurn],
+      }).success,
+    ).toBe(true);
+  });
+
+  it("requires the payload that belongs to each v2.1 kind", () => {
+    expect(
+      decisionSchema.safeParse({
+        id: "choice-1",
+        seat: 0,
+        kind: "choice",
+        deadline: "2026-12-06T12:00:15.000Z",
+        payload: { source: 0 },
+        responses: ["accept", "pass"],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      decisionSchema.safeParse({
+        id: "mimic-1",
+        seat: 0,
+        kind: "mimic",
+        deadline: "2026-12-06T12:00:15.000Z",
+        payload: { source: "north", options: [], cost: 0 },
+        responses: ["accept", "pass"],
+      }).success,
+    ).toBe(false);
+  });
+
   it("answers a Decision with decisionId and a stay/leave response", () => {
     expect(
       commandSchema.safeParse({
@@ -231,6 +305,27 @@ describe("decisions", () => {
         response: "stay",
       }).success,
     ).toBe(false);
+  });
+
+  it("answers a v2.1 Decision with accept or pass and carries the matching answer", () => {
+    const accept = {
+      expectedVersion: 12,
+      type: "answerDecision" as const,
+      decisionId: "choice-2-0-1",
+      response: "accept" as const,
+      answer: { seat: 1, cardId: "card.heal", cardIds: ["card.armor-plating"], amount: 2 },
+    };
+    expect(commandSchema.parse(accept)).toEqual(accept);
+
+    const pass = {
+      expectedVersion: 12,
+      type: "answerDecision" as const,
+      decisionId: "extra-2-0-3",
+      response: "pass" as const,
+    };
+    expect(commandSchema.parse(pass)).toEqual(pass);
+
+    expect(commandSchema.safeParse({ ...accept, answer: { seat: 99 } }).success).toBe(false);
   });
 
   it("carries the optional Battery Monster Energy load on buy", () => {

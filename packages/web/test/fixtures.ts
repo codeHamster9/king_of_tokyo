@@ -7,6 +7,7 @@ import type {
   RoomSeat,
   RoomView,
   Snapshot,
+  YieldDecision,
   YouView,
 } from "@kot/protocol";
 
@@ -109,7 +110,7 @@ export function makeSnapshot({
 }
 
 export function makeDecision(
-  overrides: Partial<Decision> & Pick<Decision, "id"> = { id: "decision-1" },
+  overrides: Partial<YieldDecision> & Pick<YieldDecision, "id"> = { id: "decision-1" },
 ): Decision {
   return {
     seat: 0,

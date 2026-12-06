@@ -1,5 +1,5 @@
 import { BASE_V2 } from "@kot/content";
-import type { GameState } from "@kot/engine";
+import type { GameState, PendingDecision } from "@kot/engine";
 import { snapshotSchema } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";
@@ -184,5 +184,89 @@ describe("snapshot projection v2", () => {
     room.decisionDeadlines.clear();
     const snapshot = buildSnapshot(room, 0, NOW, options());
     expect(snapshot.game?.decisions[0]?.deadline).toBe(snapshot.serverTime);
+  });
+
+  it("projects yield and v2.1 pending Decisions together, each with its own deadline", () => {
+    const room = roomWithGame();
+    const pending: PendingDecision = {
+      id: "extra-2-0-3",
+      seat: 0,
+      kind: "extraTurn",
+      payload: { source: 0, dicePenalty: 1, cardId: "card.freeze-time" },
+      responses: ["accept", "pass"],
+      default: "pass",
+    };
+    room.game = { ...room.game, pendingDecisions: [pending] } as GameState;
+    room.decisionDeadlines.set("extra-2-0-3", "2026-11-30T12:00:15.000Z");
+
+    const snapshot = buildSnapshot(room, 1, NOW, options());
+
+    expect(snapshot.game?.decisions).toEqual([
+      {
+        id: "yield-2-1",
+        seat: 1,
+        kind: "yield",
+        deadline: "2026-11-30T12:00:30.000Z",
+        payload: { attack: 3, wounds: 2, place: "city" },
+        responses: ["stay", "leave"],
+      },
+      {
+        id: "extra-2-0-3",
+        seat: 0,
+        kind: "extraTurn",
+        deadline: "2026-11-30T12:00:15.000Z",
+        payload: { source: 0, dicePenalty: 1, cardId: "card.freeze-time" },
+        responses: ["accept", "pass"],
+      },
+    ]);
+    expect(snapshot.game?.decisions[1]?.deadline).not.toBe(snapshot.game?.decisions[0]?.deadline);
+    expect(snapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
+  it("shows a peek only to the Operator who owns it", () => {
+    const room = roomWithGame();
+    room.game = {
+      ...room.game,
+      peeked: { seat: 0, cardId: "card.top-secret" },
+    } as GameState;
+
+    const owner = buildSnapshot(room, 0, NOW, options());
+    const other = buildSnapshot(room, 1, NOW, options());
+
+    expect(owner.you.private.peekedCardIds).toEqual(["card.top-secret"]);
+    expect(other.you.private.peekedCardIds).toEqual([]);
+    expect(JSON.stringify(other)).not.toContain("card.top-secret");
+    // The owner sees it only inside `you.private`, never in the public Game.
+    expect(JSON.stringify(owner)).toContain("card.top-secret");
+    expect(JSON.stringify(owner.game)).not.toContain("card.top-secret");
+  });
+
+  it("keeps tokens and the deck order out of every Snapshot", () => {
+    const room = roomWithGame();
+    const game = room.game;
+    if (game === null) {
+      throw new Error("expected a Game");
+    }
+    room.game = {
+      ...game,
+      monsters: game.monsters.map((monster) =>
+        monster.seat === 0
+          ? {
+              ...monster,
+              tokens: { poison: 1, shrink: 2, smoke: 3 },
+              mimic: { cardId: "card.armor-plating", seat: 1 },
+            }
+          : monster,
+      ),
+    } as GameState;
+
+    const snapshot = buildSnapshot(room, 1, NOW, options());
+    const serialized = JSON.stringify(snapshot);
+
+    expect(snapshot.game?.monsters[0]).not.toHaveProperty("tokens");
+    expect(snapshot.game?.monsters[0]).not.toHaveProperty("mimic");
+    expect(serialized).not.toContain("poison");
+    expect(serialized).not.toContain("shrink");
+    expect(serialized).not.toContain("secret-card-a");
   });
 });

@@ -97,6 +97,9 @@ function decisionTitle(decision: Decision): string {
   switch (decision.kind) {
     case "yield":
       return "Yield Tokyo?";
+    default:
+      // v2.1 kinds are rendered by IDA-35; the v2.0 client stays generic.
+      return "Decision";
   }
 }
 
@@ -164,5 +167,8 @@ function bannerText(decision: Decision, monsterName: string): string {
   switch (decision.kind) {
     case "yield":
       return `${monsterName} is deciding whether to leave ${placeLabel(decision.payload.place)}.`;
+    default:
+      // v2.1 kinds are rendered by IDA-35; the v2.0 client stays generic.
+      return `${monsterName} has a pending decision.`;
   }
 }

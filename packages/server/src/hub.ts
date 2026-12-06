@@ -15,6 +15,7 @@ import {
   createDeadlinePolicy,
   DEFAULT_ABANDON_SECONDS,
   DEFAULT_EMPTY_ROOM_SECONDS,
+  DEFAULT_OPTIONAL_SECONDS,
   DEFAULT_YIELD_SECONDS,
   type PolicyEvent,
   type RoomPolicy,
@@ -38,6 +39,7 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export interface HubOptions {
   maxRooms?: number | undefined;
   yieldSeconds?: number | undefined;
+  optionalSeconds?: number | undefined;
   abandonSeconds?: number | undefined;
   emptyRoomSeconds?: number | undefined;
   contentPack?: ContentPack | undefined;
@@ -87,6 +89,7 @@ export class RoomHub {
         { onPolicyEvent: (room, event, now) => this.onPolicyEvent(room, event, now) },
         {
           yieldSeconds: options.yieldSeconds ?? DEFAULT_YIELD_SECONDS,
+          optionalSeconds: options.optionalSeconds ?? DEFAULT_OPTIONAL_SECONDS,
           abandonSeconds: options.abandonSeconds ?? DEFAULT_ABANDON_SECONDS,
           emptyRoomSeconds: options.emptyRoomSeconds ?? DEFAULT_EMPTY_ROOM_SECONDS,
           timers: options.timers,
