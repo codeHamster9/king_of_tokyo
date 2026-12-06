@@ -2,6 +2,8 @@
 
 One WebSocket per Operator. The browser sends Commands and receives Snapshots; it never applies a Command locally (ADR-0009). Identity is the Room-scoped token cookie (ADR-0010), and the Room is addressed by its 6-character join code (ADR-0015).
 
+The sections below describe the **v1 wire**, which the server still speaks. Protocol v2 is built additively in `@kot/protocol` and documented at the end of this file; `IDA-29` switches the server and removes v1.
+
 ## Envelope
 
 ```ts
@@ -203,3 +205,103 @@ A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 - **Kick** is lobby-only; it frees the Seat, clears the claim and Ready, and revokes the token.
 - **Crown** keeps the Room alive for a rematch; the Game object is gone and lobby controls are live immediately. `lastResult` holds the frozen standings and is cleared by the next `startGame`; the browser renders it at `/r/:code/result` with no extra wire state.
 - **Empty Room** — no connected Operators for 10 minutes — is destroyed, and a restart destroys every Room.
+
+## Protocol v2 (built beside v1)
+
+`@kot/protocol` exports v2 as the `v2` namespace, plus named types (`SnapshotV2`, `CommandV2`, `Decision`, `DecisionResponse`, `PrivateView`). v2 shares `normalizeRoomCode` with v1 and the server. Until `IDA-29` adopts it, the server and web keep using the v1 names above; no process speaks both versions at runtime.
+
+### Envelope
+
+```ts
+type CommandV2 = { expectedVersion: number } & (
+  | /* the v1 Room and Game Commands */
+  | { type: "answerDecision"; decisionId: string; response: "stay" | "leave" }
+);
+
+type ServerMessageV2 =
+  | { type: "snapshot"; snapshot: SnapshotV2 }
+  | { type: "error"; code: ErrorCode; message: string; snapshot?: SnapshotV2 };
+```
+
+`expectedVersion` and `stale_version` work exactly as in v1: a mismatch returns the current Snapshot and mutates nothing, and every accepted Command or clock event bumps `version` and broadcasts a full, personalized Snapshot. `answerDecision` replaces `answerPrompt`; a Decision's `id` identifies which pause is being answered.
+
+### Snapshot
+
+```ts
+interface SnapshotV2 {
+  version: number;
+  serverTime: string;            // ISO 8601
+  contentPack: "base-v2";
+  room: RoomViewV2;
+  game: GameViewV2 | null;
+  you: YouViewV2;
+}
+
+interface RoomViewV2 {
+  code: string;
+  phase: "lobby" | "playing";
+  hostSeat: number;
+  gameNumber: number;
+  seats: RoomSeatV2[];           // exactly 6; empty slots have occupied=false
+  lastResult: ResultView | null;
+}
+
+interface RoomSeatV2 {
+  seat: number;                  // 0..5
+  occupied: boolean;
+  monsterId: string | null;
+  ready: boolean;
+  connected: boolean;
+}
+
+interface GameViewV2 {
+  phase: "awaitingRoll" | "awaitingYield" | "buying";
+  firstSeat: number;
+  turn: { seat: number; number: number };
+  monsters: MonsterView[];
+  dice: Face[];
+  diceCount: number;
+  rollsUsed: 0 | 1 | 2 | 3 | 4;
+  throwsPerTurn: number;
+  decisions: Decision[];         // every pending Decision; may be several
+  shop: (string | null)[];
+  shopCosts: (number | null)[];
+  deckCount: number;             // never the deck order
+  discard: string[];
+}
+
+interface YouViewV2 {
+  seat: number;
+  isHost: boolean;
+  isYourTurn: boolean;
+  canAnswerDecision: boolean;
+  private: PrivateView;          // hidden knowledge; never sent to others
+}
+
+interface PrivateView {
+  peekedCardIds: string[];       // v2.0 sends []; v2.1 fills it in
+}
+```
+
+`awaitingYield` is retained while Yield Decisions are pending; v2.1 reactions add pauses without adding public phases. A 5–6 player Attack can issue two Yield Decisions in one batch, one per defended Tokyo place.
+
+### Decisions
+
+```ts
+type Decision = {
+  id: string;
+  seat: number;                  // the Operator who must answer
+  kind: "yield";
+  deadline: string;              // ISO 8601, absolute server deadline
+  payload: { attack: number; wounds: number; place: "city" | "bay" };
+  responses: ("stay" | "leave")[];
+};
+```
+
+Every Decision is public in `game.decisions`, carries its own absolute deadline, and lists the responses it allows (ADR-0023). Yield decisions keep the 30-second clock; the web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands.
+
+### Redaction and errors
+
+- Deck order and tokens never appear in a v2 Snapshot; only `deckCount` crosses the socket.
+- `game` is identical for every recipient; `you` is the only personalized block, and hidden knowledge lives in `you.private` (ADR-0019, ADR-0023).
+- `unknown_decision` replaces `unknown_prompt`. The remaining error codes and the join close codes are unchanged.
