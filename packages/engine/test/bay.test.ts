@@ -342,6 +342,43 @@ describe("Tokyo entry at 5–6 players", () => {
     expect(monster(game, 0).vp).toBe(0);
   });
 
+  it("enters the Bay when the City defender stays and the Bay is empty", () => {
+    let game = withMonster(newGame(5), 1, { place: "city" });
+    game = commit(roll(game, ["smash", "heart", "heart", "energy", "energy", "energy"]));
+    expect(game.decisions?.map((decision) => decision.seat)).toEqual([1]);
+
+    game = answer(game, 1, "stay");
+
+    expect(monster(game, 1).place).toBe("city");
+    expect(monster(game, 0).place).toBe("bay");
+    expect(monster(game, 0).vp).toBe(1);
+  });
+
+  it("enters the vacated City, not the Bay, when the City defender leaves", () => {
+    let game = withMonster(newGame(5), 1, { place: "city" });
+    game = commit(roll(game, ["smash", "heart", "heart", "energy", "energy", "energy"]));
+    game = answer(game, 1, "leave");
+
+    expect(monster(game, 1).place).toBe("outside");
+    expect(monster(game, 0).place).toBe("city");
+    expect(game.monsters.every((candidate) => candidate.place !== "bay")).toBe(true);
+  });
+
+  it("closes the Bay before the survivor answers when the City defender dies", () => {
+    let game = withMonster(newGame(5), 1, { place: "city", life: 1 });
+    game = withMonster(game, 2, { place: "bay" });
+    game = commit(roll(game, ["smash", "heart", "heart", "energy", "energy", "energy"]));
+    expect(monster(game, 1).eliminated).toBe(true);
+    expect(monster(game, 2).place).toBe("city");
+    expect(game.decisions?.map((decision) => decision.seat)).toEqual([2]);
+    expect(game.decisions?.[0]?.place).toBe("city");
+
+    game = answer(game, 2, "stay");
+
+    expect(monster(game, 2).place).toBe("city");
+    expect(monster(game, 0).place).toBe("outside");
+  });
+
   it("does not slip into a free Bay when an armored City defender stays", () => {
     const armored = {
       ...pack,
