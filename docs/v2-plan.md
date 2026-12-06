@@ -59,6 +59,10 @@ scenario test, plus a multi-player Bay e2e. A documented card subset is not v2.
 | 11 | Both Tokyo Yield decisions resolve independently and as a set: both leave → attacker enters City; one leaves → attacker takes that vacated place. No ordering. |
 | 12 | Deck exhaustion keeps v1's rule: never reshuffle, Shop shrinks. |
 | 13 | 2023 2nd-edition rules and card text are canonical. Keep existing v1 card ids/names; use 2nd-edition names for new cards and apply 2nd-edition errata to v1 cards. |
+| 14 | Wire decisions use one generic `Decision` union and one `answerDecision` Command; several decisions may be pending at once, including City and Bay Yields. |
+| 15 | Hidden information lives in `you.private`; `game` stays identical for every recipient. |
+| 16 | Optional reactions get a 15 s clock and default to pass; mandatory choices keep the 30 s Yield clock. Both are per-class deployment constants. |
+| 17 | Triggers are typed data in the engine contract (`on`, optional condition, ordered effects); a few unique cards use named special primitives validated at load. No card code or scripting language in content. |
 
 ## Facts
 
@@ -72,17 +76,11 @@ From the base-game fact sheet (`/tmp/opencode/kot-v2-research.md`, not committed
 
 ## Open questions
 
-- Decision/prompt model: one generic decision union vs per-kind commands; how
-  multiple concurrent decisions are represented and answered.
-- Hidden information: where deck peeks live in a Snapshot without breaking the
-  "personalized only in `you`" rule (ADR-0019).
-- Reaction windows and their clocks/defaults.
-- Content representation for triggers and conditions, while keeping effects as
-  data (ADR-0016).
 - Six-Seat UI and Bay affordances.
+- How multiple pending decisions are presented to one Operator.
 - Test matrix and e2e scenarios for 5–6 players and both Tokyo places.
 - Which ADRs are superseded or amended: 0012 (single batch), 0017 (static cards),
   0018 (supported subset).
-- Base-rule uncertainties still to rule on: Death from Above entry VP, Rooting
-  for the Underdog ties, Healing Ray consent, 2nd-edition renames beyond the
-  verified three.
+- Base-rule uncertainties still to rule on: Death from Above entry VP and which
+  Tokyo place it takes, Rooting for the Underdog ties, Healing Ray consent,
+  2nd-edition renames beyond the verified three.
