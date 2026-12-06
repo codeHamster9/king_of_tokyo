@@ -44,6 +44,7 @@ describe("Tokyo Bay at 5–6 players", () => {
     expect(monster(game, 2).life).toBe(9);
     expect(game.phase).toBe("awaitingYield");
     expect(game.decisions?.map((decision) => decision.seat)).toEqual([1, 2]);
+    expect(game.decisions?.map((decision) => decision.place)).toEqual(["city", "bay"]);
     expect(game.decisions?.every((decision) => decision.kind === "yield")).toBe(true);
     // v1 projection: the first pending Decision, so the old server path still works.
     expect(game.prompt?.seat).toBe(1);
@@ -254,6 +255,7 @@ describe("Bay closure", () => {
     // City is free, so the displaced Bay occupant moves there and still Yields.
     expect(monster(game, 2).place).toBe("city");
     expect(game.decisions?.map((decision) => decision.seat)).toEqual([2]);
+    expect(game.decisions?.[0]?.place).toBe("city");
     expect(game.phase).toBe("awaitingYield");
 
     game = answer(game, 2, "leave");

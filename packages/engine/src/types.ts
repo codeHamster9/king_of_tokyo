@@ -103,10 +103,15 @@ export interface YieldPrompt {
 }
 
 /**
- * A pending v2 Decision (ADR-0023). v2.0 knows only Yield; the payload matches
- * the v1 Prompt because the protocol adds the deadline and response set.
+ * A pending v2 Decision (ADR-0023). v2.0 knows only Yield; the protocol adds
+ * the deadline and response set, and this payload names the defended Place.
  */
-export type Decision = YieldPrompt;
+export interface YieldDecision extends YieldPrompt {
+  /** The Tokyo Place the defender holds: City or Bay. */
+  readonly place: "city" | "bay";
+}
+
+export type Decision = YieldDecision;
 
 export interface Standing {
   readonly seat: number;

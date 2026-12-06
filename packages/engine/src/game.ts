@@ -329,7 +329,7 @@ export function eliminateMonster(game: GameState, seat: number): GameState {
     next = {
       ...next,
       phase: remaining.length > 0 ? "awaitingYield" : "buying",
-      prompt: remaining[0] ?? null,
+      prompt: projectPrompt(remaining),
       decisions: remaining,
       yieldLeaves: remaining.length > 0 ? (next.yieldLeaves ?? []) : [],
     };
@@ -456,9 +456,24 @@ function answerYield(
 
   const remaining = decisions.filter((candidate) => candidate.id !== decisionId);
   if (remaining.length > 0) {
-    return { ...next, decisions: remaining, prompt: remaining[0] ?? null };
+    return { ...next, decisions: remaining, prompt: projectPrompt(remaining) };
   }
   return resolveYields(next);
+}
+
+/** The v1 `prompt` is the first pending Decision with its v2-only Place dropped. */
+function projectPrompt(decisions: readonly Decision[]): YieldPrompt | null {
+  const first = decisions[0];
+  if (first === undefined) {
+    return null;
+  }
+  return {
+    id: first.id,
+    seat: first.seat,
+    kind: first.kind,
+    attack: first.attack,
+    wounds: first.wounds,
+  };
 }
 
 /** Resolves a completed Yield batch, then lets the attacker enter last. */
@@ -580,11 +595,12 @@ function applyResolveDice(game: GameState, pack: ContentPack): GameState {
       kind: "yield",
       attack: smash,
       wounds: wounded.find((wound) => wound.seat === defender.seat)?.lost ?? 0,
+      place: defender.place === "bay" ? "bay" : "city",
     }));
     return {
       ...next,
       phase: "awaitingYield",
-      prompt: decisions[0] ?? null,
+      prompt: projectPrompt(decisions),
       decisions,
       yieldLeaves: [],
     };
