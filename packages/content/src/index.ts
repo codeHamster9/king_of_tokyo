@@ -1,5 +1,7 @@
 import type { ContentPack } from "@kot/engine";
 
+export { BASE_V2 } from "./base-v2.js";
+
 /**
  * The `base-v1` pack: six cosmetic Monsters and the 22 Power cards admitted by
  * ADR-0016/0017. Card display text is data only; the engine never parses it.
