@@ -49,31 +49,33 @@ export interface RoomPolicy {
 }
 
 /**
- * Decision clock classes (ADR-0014, ADR-0023, v2-plan lock 16). v2.0 ships only
- * mandatory Yield decisions and uses `mandatory`; the `optional` class is the
- * 15 s reaction clock that v2.1 will attach to optional choices.
+ * Decision clock classes (ADR-0014, ADR-0023, v2-plan lock 16). Mandatory
+ * pauses (Yield) get 30 s; optional reactions, choices, Mimic offers, and extra
+ * turns get 15 s and default to pass.
  */
 export const DECISION_CLOCKS = { mandatory: 30, optional: 15 } as const;
 export type DecisionClass = keyof typeof DECISION_CLOCKS;
 
-/** Every v2.0 Decision is mandatory; v2.1 will map reaction kinds to `optional`. */
-export function decisionClassFor(_kind: string): DecisionClass {
-  return "mandatory";
+const OPTIONAL_KINDS: ReadonlySet<string> = new Set(["reaction", "choice", "mimic", "extraTurn"]);
+
+/** Yield stays mandatory; every v2.1 pause is optional (ADR-0026). */
+export function decisionClassFor(kind: string): DecisionClass {
+  return OPTIONAL_KINDS.has(kind) ? "optional" : "mandatory";
 }
 
-/** Every v2.0 Decision kind (only Yield) uses the 30 s mandatory clock. */
+/** The clock class's duration in seconds. */
 export function decisionSeconds(kind: string): number {
   return DECISION_CLOCKS[decisionClassFor(kind)];
 }
 
 export const DEFAULT_YIELD_SECONDS = DECISION_CLOCKS.mandatory;
-/** Exposed for v2.1; no v2.0 Decision uses it yet. */
 export const DEFAULT_OPTIONAL_SECONDS = DECISION_CLOCKS.optional;
 export const DEFAULT_ABANDON_SECONDS = 60;
 export const DEFAULT_EMPTY_ROOM_SECONDS = 600;
 
 export interface DeadlinePolicyOptions {
   yieldSeconds?: number | undefined;
+  optionalSeconds?: number | undefined;
   abandonSeconds?: number | undefined;
   emptyRoomSeconds?: number | undefined;
   timers?: Timers | undefined;
@@ -97,15 +99,16 @@ export function createDeadlinePolicy(
   options: DeadlinePolicyOptions = {},
 ): RoomPolicy {
   const mandatorySeconds = options.yieldSeconds ?? DEFAULT_YIELD_SECONDS;
+  const optionalSeconds = options.optionalSeconds ?? DEFAULT_OPTIONAL_SECONDS;
   const abandonMs = (options.abandonSeconds ?? DEFAULT_ABANDON_SECONDS) * 1000;
   const emptyMs = (options.emptyRoomSeconds ?? DEFAULT_EMPTY_ROOM_SECONDS) * 1000;
   const timers = options.timers ?? nodeTimers;
   const now = options.now ?? (() => Date.now());
   const states = new WeakMap<Room, RoomTimers>();
 
-  /** v2.0 Decisions are mandatory; v2.1's optional class keeps its own clock. */
+  /** Yield stays mandatory; v2.1's optional class keeps its own 15 s clock. */
   function secondsFor(kind: string): number {
-    return decisionClassFor(kind) === "optional" ? DECISION_CLOCKS.optional : mandatorySeconds;
+    return decisionClassFor(kind) === "optional" ? optionalSeconds : mandatorySeconds;
   }
 
   function stateFor(room: Room): RoomTimers {
@@ -153,7 +156,7 @@ export function createDeadlinePolicy(
   return {
     reconcile(room: Room, at: number): void {
       const state = stateFor(room);
-      const decisions = room.game?.decisions ?? [];
+      const decisions = [...(room.game?.decisions ?? []), ...(room.game?.pendingDecisions ?? [])];
       const pending = new Set(decisions.map((decision) => decision.id));
 
       // An answered or dropped Decision releases its timer and deadline.

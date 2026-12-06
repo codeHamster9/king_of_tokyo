@@ -2,7 +2,7 @@ import { BASE_V2 } from "@kot/content";
 import { createGame, createSeededRng, type GameState } from "@kot/engine";
 import type { Command } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
-import { applyCommand } from "../src/commands.js";
+import { applyCommand, applyDecisionTimeout } from "../src/commands.js";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";
 
 const MONSTER_IDS = [
@@ -280,6 +280,87 @@ describe("Decisions", () => {
     expect(room.version).toBe(5);
     expect(room.game?.phase).toBe("awaitingYield");
     expect(room.game?.decisions?.map((decision) => decision.id)).toEqual(["yield-1-0"]);
+  });
+
+  function roomWithPending(): Room {
+    return playingRoom({
+      ...gameWith({
+        phase: "awaitingYield",
+        resume: [{ kind: "buying" }],
+      }),
+      pendingDecisions: [
+        {
+          id: "extra-1-0-0",
+          seat: 0,
+          kind: "extraTurn",
+          payload: { source: 0, dicePenalty: 0, cardId: "card.frenzy" },
+          responses: ["accept", "pass"],
+          default: "pass",
+        },
+        {
+          id: "mimic-1-1-1",
+          seat: 1,
+          kind: "mimic",
+          payload: { source: 1, options: ["card.armor-plating"], cost: 0 },
+          responses: ["accept", "pass"],
+          default: "pass",
+        },
+      ],
+    });
+  }
+
+  it("accepts or passes a v2.1 pending Decision through the engine", () => {
+    const room = roomWithPending();
+    const accepted = apply(room, 0, {
+      type: "answerDecision",
+      decisionId: "extra-1-0-0",
+      response: "accept",
+      expectedVersion: room.version,
+    });
+
+    expect(accepted.ok).toBe(true);
+    expect(room.version).toBe(5);
+    expect(room.game?.extraTurns).toEqual([{ seat: 0, dicePenalty: 0 }]);
+    expect(room.game?.pendingDecisions?.map((decision) => decision.id)).toEqual(["mimic-1-1-1"]);
+    expect(room.game?.phase).toBe("awaitingYield");
+
+    const passed = apply(room, 1, {
+      type: "answerDecision",
+      decisionId: "mimic-1-1-1",
+      response: "pass",
+      expectedVersion: room.version,
+    });
+
+    expect(passed.ok).toBe(true);
+    expect(room.game?.pendingDecisions).toEqual([]);
+    expect(room.game?.phase).toBe("buying");
+  });
+
+  it("rejects a pending Decision that belongs to another Seat", () => {
+    const room = roomWithPending();
+    const result = apply(room, 0, {
+      type: "answerDecision",
+      decisionId: "mimic-1-1-1",
+      response: "pass",
+      expectedVersion: room.version,
+    });
+
+    expect(result).toMatchObject({ ok: false, code: "not_your_turn" });
+    expect(room.version).toBe(4);
+    expect(room.game?.pendingDecisions).toHaveLength(2);
+  });
+
+  it("applies a pending Decision's default exactly once on its clock", () => {
+    const room = roomWithPending();
+    expect(applyDecisionTimeout(room, "extra-1-0-0", context())).toBe(true);
+
+    expect(room.version).toBe(5);
+    expect(room.game?.pendingDecisions?.map((decision) => decision.id)).toEqual(["mimic-1-1-1"]);
+    // `pass` is the documented default, so no extra turn is granted.
+    expect(room.game?.extraTurns).toEqual([]);
+
+    expect(applyDecisionTimeout(room, "extra-1-0-0", context())).toBe(false);
+    expect(room.version).toBe(5);
   });
 });
 

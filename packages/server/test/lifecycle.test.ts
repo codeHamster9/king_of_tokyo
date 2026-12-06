@@ -1,5 +1,5 @@
 import { BASE_V2 } from "@kot/content";
-import type { GameState, MonsterState, Rng } from "@kot/engine";
+import type { GameState, MonsterState, PendingDecision, Rng } from "@kot/engine";
 import type { Command, ServerMessage, Snapshot } from "@kot/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HubOptions, RoomHub } from "../src/hub.js";
@@ -194,6 +194,38 @@ function reachCityDecision(hub: RoomHub, room: Room, hostToken: string): SeatCli
   return clients;
 }
 
+/**
+ * Replaces the Game with a hand-built pause so the policy clocks can be driven
+ * without depending on IDA-33's card content. `resume` replays the buy step.
+ */
+function openPending(
+  room: Room,
+  pending: readonly PendingDecision[],
+  decisions: GameState["decisions"] = [],
+): void {
+  patchGame(room, () => ({
+    turn: { seat: 0, number: 1 },
+    phase: "awaitingYield",
+    prompt: null,
+    decisions,
+    pendingDecisions: pending,
+    resume: [{ kind: "buying" }],
+    yieldLeaves: [],
+    yieldVacated: [],
+  }));
+}
+
+function extraTurnDecision(seat: number, id = "extra-1-0-0"): PendingDecision {
+  return {
+    id,
+    seat,
+    kind: "extraTurn",
+    payload: { source: seat, dicePenalty: 0, cardId: "card.frenzy" },
+    responses: ["accept", "pass"],
+    default: "pass",
+  };
+}
+
 let hub: RoomHub;
 
 beforeEach(() => {
@@ -221,7 +253,7 @@ describe("Decision clock", () => {
     const decision = prompted.game?.decisions[0];
     expect(decision).toBeDefined();
     expect(decision?.seat).toBe(1);
-    expect(decision?.payload.place).toBe("city");
+    expect(decision).toMatchObject({ kind: "yield", payload: { place: "city" } });
     expect(decision?.responses).toEqual(["stay", "leave"]);
     expect(prompted.you.canAnswerDecision).toBe(false);
     expect(guest.socket.latest().you.canAnswerDecision).toBe(true);
@@ -280,7 +312,128 @@ describe("Decision clock", () => {
   });
 });
 
+describe("v2.1 Decision clocks", () => {
+  it("defaults an unanswered optional Decision to pass after 15 s, once, with one broadcast", () => {
+    const { room, hostToken } = createRoom(hub);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const host = clients[0];
+    const guest = clients[1];
+    if (host === undefined || guest === undefined) {
+      throw new Error("missing clients");
+    }
+
+    openPending(room, [extraTurnDecision(0)]);
+    // A second tab for the same Seat re-reconciles the policy and schedules the
+    // clock exactly as a reconnect would.
+    const tab = connectSeat(hub, room, host.token);
+    const opened = tab.socket.latest();
+    const decision = opened.game?.decisions[0];
+    expect(decision?.kind).toBe("extraTurn");
+    expect(decision?.responses).toEqual(["accept", "pass"]);
+    expect(opened.you.canAnswerDecision).toBe(true);
+    const deadline = Date.parse(decision?.deadline ?? "");
+    expect(deadline - Date.parse(opened.serverTime)).toBe(15_000);
+
+    const version = room.version;
+    const frames = tab.socket.frames.length;
+    const guestFrames = guest.socket.frames.length;
+
+    vi.advanceTimersByTime(14_999);
+    expect(room.version).toBe(version);
+    expect(tab.socket.frames.length).toBe(frames);
+
+    vi.advanceTimersByTime(1);
+
+    expect(room.version).toBe(version + 1);
+    expect(room.game?.pendingDecisions).toEqual([]);
+    expect(room.game?.phase).toBe("buying");
+    // The documented default is pass, so no extra turn is granted.
+    expect(room.game?.extraTurns).toEqual([]);
+    expect(tab.socket.frames.length).toBe(frames + 1);
+    expect(guest.socket.frames.length).toBe(guestFrames + 1);
+    expect(tab.socket.latest().game?.phase).toBe("buying");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // A fired clock never applies twice.
+    vi.advanceTimersByTime(60_000);
+    expect(room.version).toBe(version + 1);
+    expect(tab.socket.frames.length).toBe(frames + 1);
+  });
+
+  it("runs one clock per Decision: 30 s for a Yield and 15 s for an optional pause", () => {
+    const { room, hostToken } = createRoom(hub);
+    const clients = startGameWith(hub, room, 2, hostToken);
+    const host = clients[0];
+    if (host === undefined) {
+      throw new Error("missing host");
+    }
+
+    openPending(
+      room,
+      [extraTurnDecision(0)],
+      [
+        {
+          id: "yield-1-1-0",
+          seat: 1,
+          kind: "yield",
+          attack: 3,
+          wounds: 2,
+          place: "city",
+        },
+      ],
+    );
+    const tab = connectSeat(hub, room, host.token);
+    const decisions = tab.socket.latest().game?.decisions ?? [];
+    expect(decisions).toHaveLength(2);
+
+    const extra = decisions.find((decision) => decision.kind === "extraTurn");
+    const yieldDecision = decisions.find((decision) => decision.kind === "yield");
+    expect(Date.parse(extra?.deadline ?? "") - NOW).toBe(15_000);
+    expect(Date.parse(yieldDecision?.deadline ?? "") - NOW).toBe(30_000);
+
+    const version = room.version;
+    const frames = tab.socket.frames.length;
+
+    vi.advanceTimersByTime(15_000);
+    expect(room.version).toBe(version + 1);
+    expect(room.game?.pendingDecisions).toEqual([]);
+    expect(room.game?.decisions?.map((decision) => decision.id)).toEqual(["yield-1-1-0"]);
+    expect(room.game?.phase).toBe("awaitingYield");
+    expect(tab.socket.frames.length).toBe(frames + 1);
+
+    vi.advanceTimersByTime(15_000);
+    expect(room.version).toBe(version + 2);
+    expect(room.game?.decisions).toEqual([]);
+    expect(room.game?.phase).toBe("buying");
+    expect(tab.socket.frames.length).toBe(frames + 2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("Room isolation", () => {
+  it("runs optional clocks only in the Room that owns the Decision", () => {
+    const first = createRoom(hub);
+    startGameWith(hub, first.room, 2, first.hostToken);
+    openPending(first.room, [extraTurnDecision(0)]);
+    connectSeat(hub, first.room, first.hostToken);
+
+    const second = createRoom(hub);
+    startGameWith(hub, second.room, 2, second.hostToken);
+    openPending(second.room, [extraTurnDecision(0)]);
+    connectSeat(hub, second.room, second.hostToken);
+
+    const firstVersion = first.room.version;
+    const secondVersion = second.room.version;
+
+    vi.advanceTimersByTime(15_000);
+
+    expect(first.room.version).toBe(firstVersion + 1);
+    expect(first.room.game?.pendingDecisions).toEqual([]);
+    expect(second.room.version).toBe(secondVersion + 1);
+    expect(second.room.game?.pendingDecisions).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("fires a Decision timeout only in the Room that owns it", () => {
     const first = createRoom(hub);
     reachCityDecision(hub, first.room, first.hostToken);
@@ -335,7 +488,11 @@ describe("six-player Decisions", () => {
     const open = host.socket.latest();
     expect(open.game?.phase).toBe("awaitingYield");
     expect(open.game?.decisions.map((decision) => decision.seat)).toEqual([1, 2]);
-    expect(open.game?.decisions.map((decision) => decision.payload.place)).toEqual(["city", "bay"]);
+    expect(
+      open.game?.decisions.map((decision) =>
+        decision.kind === "yield" ? decision.payload.place : null,
+      ),
+    ).toEqual(["city", "bay"]);
     expect(open.you.canAnswerDecision).toBe(false);
     expect(cityDefender.socket.latest().you.canAnswerDecision).toBe(true);
     expect(bayDefender.socket.latest().you.canAnswerDecision).toBe(true);

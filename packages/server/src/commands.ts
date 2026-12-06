@@ -1,6 +1,13 @@
-import type { ContentPack, Command as EngineCommand, GameSeat, GameState, Rng } from "@kot/engine";
-import { createGame, eliminateMonster, step } from "@kot/engine";
-import type { Command, ErrorCode } from "@kot/protocol";
+import type {
+  ContentPack,
+  Command as EngineCommand,
+  DecisionAnswer as EngineDecisionAnswer,
+  GameSeat,
+  GameState,
+  Rng,
+} from "@kot/engine";
+import { createGame, defaultResponse, eliminateMonster, step } from "@kot/engine";
+import type { Command, ErrorCode, DecisionAnswer as WireDecisionAnswer } from "@kot/protocol";
 import type { Room, SocketLike } from "./rooms.js";
 import { clearSeat, occupiedSeats, passHostClockwise, seatIsConnected } from "./rooms.js";
 
@@ -149,9 +156,9 @@ function authorizeGame(room: Room, seat: number, command: Command): Denial | nul
     if (game.phase !== "awaitingYield") {
       return deny("unknown_decision", "no Decision is open");
     }
-    const decision = (game.decisions ?? []).find(
-      (candidate) => candidate.id === command.decisionId,
-    );
+    const decision =
+      (game.decisions ?? []).find((candidate) => candidate.id === command.decisionId) ??
+      (game.pendingDecisions ?? []).find((candidate) => candidate.id === command.decisionId);
     if (decision === undefined) {
       return deny("unknown_decision", "that Decision is no longer open");
     }
@@ -266,8 +273,9 @@ function applyGameCommand(
 
 /**
  * A Decision deadline: re-check that the Decision is still pending, then apply
- * `stay` for its Seat through the engine and the same versioned path. Several
- * Decisions may be pending; only this one is answered (ADR-0023).
+ * its documented default through the engine and the same versioned path. Yields
+ * default to `stay`; every v2.1 pause defaults to `pass`. Several Decisions may
+ * be pending; only this one is answered (ADR-0023, ADR-0026).
  */
 export function applyDecisionTimeout(
   room: Room,
@@ -278,14 +286,20 @@ export function applyDecisionTimeout(
   if (game === null || game.phase !== "awaitingYield" || game.result !== null) {
     return false;
   }
-  const decision = (game.decisions ?? []).find((candidate) => candidate.id === decisionId);
+
+  const yieldDecision = (game.decisions ?? []).find((candidate) => candidate.id === decisionId);
+  const pendingDecision = (game.pendingDecisions ?? []).find(
+    (candidate) => candidate.id === decisionId,
+  );
+  const decision = yieldDecision ?? pendingDecision;
   if (decision === undefined) {
     return false;
   }
 
+  const response = pendingDecision === undefined ? "stay" : defaultResponse(pendingDecision);
   const next = step(
     game,
-    { type: "answerDecision", seat: decision.seat, decisionId, response: "stay" },
+    { type: "answerDecision", seat: decision.seat, decisionId, response },
     context.contentPack,
     context.rng,
   );
@@ -343,6 +357,7 @@ function translate(command: Command, seat: number): EngineCommand {
         seat,
         decisionId: command.decisionId,
         response: command.response,
+        ...(command.answer === undefined ? {} : { answer: engineAnswer(command.answer) }),
       };
     case "buy":
       return {
@@ -358,6 +373,19 @@ function translate(command: Command, seat: number): EngineCommand {
     default:
       throw new Error(`"${command.type}" is not an engine Command`);
   }
+}
+
+/** Copies only the fields the answer actually carries (exact optional types). */
+function engineAnswer(answer: WireDecisionAnswer): EngineDecisionAnswer {
+  return {
+    ...(answer.seat === undefined ? {} : { seat: answer.seat }),
+    ...(answer.dieIndex === undefined ? {} : { dieIndex: answer.dieIndex }),
+    ...(answer.face === undefined ? {} : { face: answer.face }),
+    ...(answer.cardIds === undefined ? {} : { cardIds: answer.cardIds }),
+    ...(answer.amount === undefined ? {} : { amount: answer.amount }),
+    ...(answer.cardId === undefined ? {} : { cardId: answer.cardId }),
+    ...(answer.buy === undefined ? {} : { buy: answer.buy }),
+  };
 }
 
 function unchangedError(command: Command): { code: ErrorCode; message: string } {
