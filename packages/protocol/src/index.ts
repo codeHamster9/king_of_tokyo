@@ -1,48 +1,36 @@
 import { z } from "zod";
-
-export const PROTOCOL_VERSION = 1;
-
-/** Crockford base32: no I, L, O, or U. Codes are case-insensitive. */
-export const CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/**
- * Crockford base32 is case-insensitive and treats I/L as 1 and O as 0
- * (ADR-0015). Invite links may arrive in any case.
- */
-export function normalizeRoomCode(raw: string): string {
-  return raw
-    .trim()
-    .toUpperCase()
-    .replace(/[ILO]/g, (character) => (character === "O" ? "0" : "1"));
-}
+import {
+  cardIdSchema,
+  faceSchema,
+  isoDateTimeSchema,
+  monsterIdSchema,
+  placeSchema,
+  versionSchema,
+} from "./common.js";
 
 /**
  * The wire contract from `docs/protocol.md`. `@kot/protocol` deliberately has
  * no dependency: it must be safe for the browser to import at runtime.
  */
 
-export const FACES = ["1", "2", "3", "heart", "energy", "smash"] as const;
-export const faceSchema = z.enum(FACES);
-export type Face = z.infer<typeof faceSchema>;
+export type { Face, Place, Version } from "./common.js";
+export {
+  CROCKFORD_ALPHABET,
+  cardIdSchema,
+  FACES,
+  faceSchema,
+  isoDateTimeSchema,
+  monsterIdSchema,
+  normalizeRoomCode,
+  PLACES,
+  placeSchema,
+  versionSchema,
+} from "./common.js";
 
-/**
- * `protocol.md` lists Outside | City. `ADR-0006` models Bay too, and the engine
- * can place a second Tokyo attacker there, so the wire carries Bay rather than
- * losing a legal engine state. v1 Games do not reach it in practice.
- */
-export const PLACES = ["outside", "city", "bay"] as const;
-export const placeSchema = z.enum(PLACES);
-export type Place = z.infer<typeof placeSchema>;
-
-export const versionSchema = z.number().int().nonnegative();
-export type Version = z.infer<typeof versionSchema>;
+export const PROTOCOL_VERSION = 1;
 
 export const seatSchema = z.number().int().min(0).max(3);
 export type Seat = z.infer<typeof seatSchema>;
-
-export const monsterIdSchema = z.string().min(1);
-export const cardIdSchema = z.string().min(1);
-export const isoDateTimeSchema = z.iso.datetime();
 
 const expectedVersion = { expectedVersion: versionSchema } as const;
 
@@ -227,3 +215,37 @@ export function closeReasonForCode(code: number): CloseReason | null {
   }
   return null;
 }
+
+/**
+ * Protocol v2 is exposed next to v1 until the server adopts it (`IDA-29`).
+ * Everything version-specific lives in the `v2` namespace and the `*V2`
+ * named types; the v1 names above stay untouched so the server and web keep
+ * compiling.
+ */
+export type {
+  AnswerDecisionCommand,
+  Command as CommandV2,
+  Decision,
+  DecisionKind,
+  DecisionResponse,
+  GameView as GameViewV2,
+  MonsterView as MonsterViewV2,
+  PrivateView,
+  RoomSeat as RoomSeatV2,
+  RoomView as RoomViewV2,
+  Seat as SeatV2,
+  ServerMessage as ServerMessageV2,
+  Snapshot as SnapshotV2,
+  TokyoPlace,
+  YieldDecision,
+  YieldDecisionPayload,
+  YouView as YouViewV2,
+} from "./v2.js";
+export * as v2 from "./v2.js";
+export {
+  answerDecisionSchema,
+  decisionKindSchema,
+  decisionResponseSchema,
+  decisionSchema,
+  privateViewSchema,
+} from "./v2.js";
