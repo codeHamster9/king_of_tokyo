@@ -470,6 +470,7 @@ export const BASE_V2 = {
           type: "activated",
           timing: "anyTime",
           choice: { kind: "targetDie", optional: false },
+          oncePerTurn: true,
           effects: [{ type: "changeDie", anyResult: false, to: "1" }],
         },
       ],

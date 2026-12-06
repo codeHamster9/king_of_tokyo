@@ -85,6 +85,8 @@ export interface ActivatedEffect {
   readonly choice?: EffectChoice;
   /** Plot Twist is a Keep that is discarded when its ability is used. */
   readonly discardWhenUsed?: boolean;
+  /** Herd Culler is once per turn; a missing flag means any number of uses. */
+  readonly oncePerTurn?: boolean;
   readonly effects: readonly CardEffect[];
 }
 
@@ -224,7 +226,28 @@ export interface MonsterState {
    * v1-shaped fixtures keep compiling.
    */
   readonly energyBank?: EnergyBankState | undefined;
+  /** Persistent counters (ADR-0026). Absent means no counters. */
+  readonly tokens?: MonsterTokens | undefined;
+  /** The Keep a Mimic card currently duplicates, and who owns it. */
+  readonly mimic?: MimicState | undefined;
   readonly eliminated: boolean;
+}
+
+/** Persistent Poison, Shrink, and Smoke counters held by one Monster. */
+export interface MonsterTokens {
+  /** One Life at the end of this Monster's turn per counter. */
+  readonly poison: number;
+  /** One fewer die per counter on every throw. */
+  readonly shrink: number;
+  /** Extra rerolls left on a Smoke Cloud; discard the card at zero. */
+  readonly smoke: number;
+}
+
+/** Mimic duplicates a Keep that is still in play. */
+export interface MimicState {
+  readonly cardId: string;
+  /** The Monster whose Keep is copied. */
+  readonly seat: number;
 }
 
 /** Energy loaded onto a Battery Monster Keep, matched by the bank. */
@@ -236,13 +259,30 @@ export interface EnergyBankState {
   readonly perTurn: number;
 }
 
+/** One card looked at but not moved; the server redacts it (IDA-34). */
+export interface PeekState {
+  readonly seat: number;
+  readonly cardId: string;
+}
+
 export interface TurnState {
   readonly seat: number;
   /** One-based count of Turns played in this Game. */
   readonly number: number;
+  /**
+   * Freeze Time's extra turn throws one fewer die per step in the chain. Absent
+   * means a normal turn.
+   */
+  readonly dicePenalty?: number;
 }
 
 export type YieldResponse = "stay" | "leave";
+
+/**
+ * Every answer a Decision may take. Yields stay/leave; optional reactions and
+ * choices accept/pass (ADR-0023, ADR-0026).
+ */
+export type DecisionResponse = YieldResponse | "accept" | "pass";
 
 export interface YieldPrompt {
   readonly id: string;
@@ -264,9 +304,104 @@ export interface YieldPrompt {
 export interface YieldDecision extends YieldPrompt {
   /** The Tokyo Place the defender holds: City or Bay. */
   readonly place: "city" | "bay";
+  /** The Monster whose Attack caused the Wound; Burrowing reacts to it. */
+  readonly attacker?: number;
 }
 
+/** The v2.0 wire Decision: always a Yield, mapped by the server (IDA-34). */
 export type Decision = YieldDecision;
+
+/** The payload of a generic v2.1 pause (ADR-0023, ADR-0026). */
+export type PendingDecisionKind = "reaction" | "choice" | "mimic" | "extraTurn";
+
+export interface ReactionPayload {
+  readonly event: TriggerEvent;
+  readonly cardId: string;
+  /** The Seat whose action caused the event. */
+  readonly source: number;
+}
+
+export interface ChoicePayload {
+  readonly event: TriggerEvent;
+  readonly cardId: string;
+  /** Index of the TriggerEffect inside the card's effects array. */
+  readonly triggerIndex: number;
+  readonly source: number;
+  readonly choice: ChoiceKind;
+  /** Public options: Seats, die indexes, card ids, or costs. */
+  readonly options: readonly string[];
+  /** The Shop slot when the choice is about a revealed card. */
+  readonly slot?: number;
+}
+
+export interface MimicPayload {
+  readonly source: number;
+  /** Keep card ids the Mimic owner may copy. */
+  readonly options: readonly string[];
+  /** 1 when spending Energy at the start of a turn to move the token. */
+  readonly cost: number;
+}
+
+export interface ExtraTurnPayload {
+  readonly source: number;
+  readonly dicePenalty: number;
+  readonly cardId: string;
+}
+
+interface PendingDecisionBase<K extends PendingDecisionKind, P> {
+  readonly id: string;
+  readonly seat: number;
+  readonly kind: K;
+  readonly payload: P;
+  /** Every response this pause allows. */
+  readonly responses: readonly DecisionResponse[];
+  /** What the server applies when the clock fires; always in `responses`. */
+  readonly default: DecisionResponse;
+}
+
+/**
+ * A v2.1 pause that is not a Yield. Same generic shape as the wire Decision:
+ * id, seat, kind, payload, allowed responses, plus the engine's default.
+ */
+export type PendingDecision =
+  | PendingDecisionBase<"reaction", ReactionPayload>
+  | PendingDecisionBase<"choice", ChoicePayload>
+  | PendingDecisionBase<"mimic", MimicPayload>
+  | PendingDecisionBase<"extraTurn", ExtraTurnPayload>;
+
+/** The value part of an answer: a target Seat, die, card, or amount. */
+export interface DecisionAnswer {
+  /** targetMonster / healOther: the chosen Seat. */
+  readonly seat?: number;
+  /** targetDie / changeDie / rerollOtherDie: index into `dice`. */
+  readonly dieIndex?: number;
+  /** changeDie: the face to set. */
+  readonly face?: Face;
+  /** targetKeep / discardKeep: the chosen Keep card ids. */
+  readonly cardIds?: readonly string[];
+  /** healOther / payEnergy: Life or Energy chosen. */
+  readonly amount?: number;
+  /** buyRevealed: the card the answering Seat wants to buy. */
+  readonly cardId?: string;
+  /** Made in a Lab: buy the peeked card instead of only looking. */
+  readonly buy?: boolean;
+}
+
+/**
+ * Work the engine owes once every pause is answered. Kept as data so a Game
+ * stays serializable and `step` stays pure (ADR-0026).
+ */
+export type ResumeStep =
+  | { readonly kind: "resolveRoll"; readonly seat: number }
+  | { readonly kind: "awaitingRoll" }
+  | { readonly kind: "buying" }
+  | { readonly kind: "advanceTurn" };
+
+/** An extra turn waiting at the end of the current Turn (Frenzy, Freeze Time). */
+export interface ExtraTurnGrant {
+  readonly seat: number;
+  readonly dicePenalty: number;
+}
 
 export interface Standing {
   readonly seat: number;
@@ -305,6 +440,27 @@ export interface GameState {
    */
   readonly decisions?: readonly Decision[];
   /**
+   * v2.1: generic non-Yield pauses (reactions, choices, Mimic, extra turns).
+   * The v2.0 wire reads only `decisions`; IDA-34 folds these into it.
+   */
+  readonly pendingDecisions?: readonly PendingDecision[];
+  /** Continuations drained once every pause is answered (ADR-0026). */
+  readonly resume?: readonly ResumeStep[];
+  /** Extra turns waiting for the current Turn to end, oldest first. */
+  readonly extraTurns?: readonly ExtraTurnGrant[];
+  /** Seats protected from damage for the rest of the current Turn (Wings). */
+  readonly shields?: readonly number[];
+  /** Extra rerolls granted this Turn by activated cards (Energy Drink). */
+  readonly extraRerolls?: number;
+  /** Card ids already activated this Turn; cleared when the Turn starts. */
+  readonly usedThisTurn?: readonly string[];
+  /** Seats that dealt damage this Turn; Herbivore reads it. */
+  readonly damageDealt?: readonly number[];
+  /** The top-card peek for Made in a Lab; the card stays at `deck[0]`. */
+  readonly peeked?: PeekState | null;
+  /** Monotonic counter behind Decision ids; absent means 0. */
+  readonly decisionSerial?: number;
+  /**
    * v2: Seats that chose leave in the current Yield batch. Choices collect
    * until the last Decision answers, then the batch resolves as a set.
    */
@@ -341,7 +497,22 @@ export type Command =
       readonly type: "answerDecision";
       readonly seat?: number;
       readonly decisionId: string;
-      readonly response: YieldResponse;
+      readonly response: DecisionResponse;
+      /** The value part for target/die/card/payment choices. */
+      readonly answer?: DecisionAnswer;
+    }
+  | {
+      readonly type: "activate";
+      readonly seat?: number;
+      readonly cardId: string;
+      readonly targetSeat?: number;
+      readonly dieIndex?: number;
+      readonly face?: Face;
+      readonly amount?: number;
+      /** Parasitic Tentacles: the Keep being bought from another Monster. */
+      readonly keepCardId?: string;
+      /** Made in a Lab: buy the peeked card, not just look at it. */
+      readonly buy?: boolean;
     }
   | { readonly type: "endTurn"; readonly seat?: number }
   | {

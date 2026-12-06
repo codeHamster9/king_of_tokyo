@@ -354,6 +354,9 @@ function validateActivated(
   if (effect.discardWhenUsed !== undefined && typeof effect.discardWhenUsed !== "boolean") {
     throw new Error(`Card "${cardId}" effect "activated" needs a boolean discardWhenUsed`);
   }
+  if (effect.oncePerTurn !== undefined && typeof effect.oncePerTurn !== "boolean") {
+    throw new Error(`Card "${cardId}" effect "activated" needs a boolean oncePerTurn`);
+  }
   validateOrderedEffects(cardId, effect.effects, "activated");
 }
 
