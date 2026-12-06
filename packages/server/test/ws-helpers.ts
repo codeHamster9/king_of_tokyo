@@ -1,9 +1,12 @@
 import type { AddressInfo } from "node:net";
-import type { Command, ErrorMessage, ServerMessage, Snapshot } from "@kot/protocol";
+import type { CommandV2 as Command, SnapshotV2 as Snapshot, v2 } from "@kot/protocol";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { ROOM_COOKIE } from "../src/cookie.js";
 import { createServer, type ServerOptions } from "../src/server.js";
+
+export type ServerMessage = v2.ServerMessage;
+export type ErrorMessage = v2.ErrorMessage;
 
 export const webRoot = new URL("./fixtures/web/", import.meta.url).pathname;
 
@@ -252,15 +255,47 @@ export async function act(
   return next;
 }
 
+export const MONSTER_IDS = [
+  "alienoid",
+  "cyber-bunny",
+  "gigazaur",
+  "kraken",
+  "meka-dragon",
+  "the-king",
+] as const;
+
+/** Claims a distinct Monster and readies every client, then the first starts. */
+export async function startGame(
+  host: TestClient,
+  others: readonly TestClient[],
+): Promise<Snapshot> {
+  const all = [host, ...others];
+  await host.waitForVersion(Math.max(...all.map((client) => client.snapshot?.version ?? 0)));
+  for (const client of all) {
+    await client.waitForVersion(host.snapshot?.version ?? 0);
+  }
+
+  await act(host, others, { type: "claimMonster", monsterId: MONSTER_IDS[0] });
+  for (let index = 1; index < all.length; index += 1) {
+    const client = all[index];
+    const monsterId = MONSTER_IDS[index];
+    if (client === undefined || monsterId === undefined) {
+      throw new Error(`missing client or Monster id for Seat ${index}`);
+    }
+    const peers = all.filter((candidate) => candidate !== client);
+    await act(client, peers, { type: "claimMonster", monsterId });
+  }
+  for (const client of all) {
+    const peers = all.filter((candidate) => candidate !== client);
+    await act(client, peers, { type: "setReady", ready: true });
+  }
+  const peers = all.filter((candidate) => candidate !== host);
+  return act(host, peers, { type: "startGame" });
+}
+
 /** Settles seats 0 and 1, readies both, and starts the Game. */
 export async function startTwoPlayerGame(host: TestClient, guest: TestClient): Promise<void> {
-  await host.waitForVersion(guest.snapshot?.version ?? 0);
-  await guest.waitForVersion(host.snapshot?.version ?? 0);
-  await act(host, [guest], { type: "claimMonster", monsterId: "alienoid" });
-  await act(guest, [host], { type: "claimMonster", monsterId: "kraken" });
-  await act(host, [guest], { type: "setReady", ready: true });
-  await act(guest, [host], { type: "setReady", ready: true });
-  await act(host, [guest], { type: "startGame" });
+  await startGame(host, [guest]);
 }
 
 export function clientForTurn(

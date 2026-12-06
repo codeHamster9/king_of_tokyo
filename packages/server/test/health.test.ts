@@ -10,8 +10,8 @@ describe("server skeleton", () => {
     expect(response.json()).toEqual({
       ok: true,
       service: "kot-server",
-      contentPack: "base-v1",
-      protocolVersion: 1,
+      contentPack: "base-v2",
+      protocolVersion: 2,
     });
 
     await app.close();

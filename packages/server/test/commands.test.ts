@@ -1,8 +1,18 @@
-import { BASE_V1 } from "@kot/content";
+import { BASE_V2 } from "@kot/content";
 import { createGame, createSeededRng, type GameState } from "@kot/engine";
+import type { CommandV2 as Command } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
 import { applyCommand } from "../src/commands.js";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";
+
+const MONSTER_IDS = [
+  "alienoid",
+  "cyber-bunny",
+  "gigazaur",
+  "kraken",
+  "meka-dragon",
+  "the-king",
+] as const;
 
 function baseRoom(): Room {
   const room = createRoom("ABC123", "tok_host", 0);
@@ -22,16 +32,16 @@ function seat(room: Room, index: number) {
 }
 
 function context() {
-  return { contentPack: BASE_V1, rng: createSeededRng(7) };
+  return { contentPack: BASE_V2, rng: createSeededRng(7) };
 }
 
-function gameWith(overrides: Partial<GameState>): GameState {
+function gameWith(overrides: Partial<GameState>, seats = 2): GameState {
   const game = createGame(
-    [
-      { seat: 0, monsterId: "alienoid" },
-      { seat: 1, monsterId: "kraken" },
-    ],
-    BASE_V1,
+    MONSTER_IDS.slice(0, seats).map((monsterId, seatIndex) => ({
+      seat: seatIndex,
+      monsterId,
+    })),
+    BASE_V2,
     createSeededRng(3),
   );
   return { ...game, turn: { seat: 0, number: 1 }, ...overrides };
@@ -45,15 +55,14 @@ function playingRoom(game: GameState, version = 4): Room {
   return room;
 }
 
+function apply(room: Room, seatIndex: number, command: Command) {
+  return applyCommand(room, seatIndex, command, context());
+}
+
 describe("applyCommand error mapping", () => {
   it("maps an engine-unchanged roll to illegal_roll", () => {
     const room = playingRoom(gameWith({ phase: "awaitingRoll", rollsUsed: 0, dice: [] }));
-    const result = applyCommand(
-      room,
-      0,
-      { type: "roll", reroll: [0], expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, { type: "roll", reroll: [0], expectedVersion: room.version });
 
     expect(result).toEqual({ ok: false, code: "illegal_roll", message: "that throw is not legal" });
     expect(room.version).toBe(4);
@@ -62,12 +71,7 @@ describe("applyCommand error mapping", () => {
   it("maps an unaffordable buy to illegal_purchase", () => {
     const game = gameWith({ phase: "buying" });
     const room = playingRoom(game);
-    const result = applyCommand(
-      room,
-      0,
-      { type: "buy", slot: 0, expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, { type: "buy", slot: 0, expectedVersion: room.version });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -79,12 +83,7 @@ describe("applyCommand error mapping", () => {
 
   it("maps a Command in the wrong phase to illegal_phase", () => {
     const room = playingRoom(gameWith({ phase: "buying" }));
-    const result = applyCommand(
-      room,
-      0,
-      { type: "commitRoll", expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, { type: "commitRoll", expectedVersion: room.version });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -95,12 +94,7 @@ describe("applyCommand error mapping", () => {
   it("rejects a stale version without touching the Room", () => {
     const game = gameWith({ phase: "awaitingRoll", rollsUsed: 0, dice: [] });
     const room = playingRoom(game);
-    const result = applyCommand(
-      room,
-      0,
-      { type: "roll", reroll: [], expectedVersion: room.version - 1 },
-      context(),
-    );
+    const result = apply(room, 0, { type: "roll", reroll: [], expectedVersion: room.version - 1 });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -115,12 +109,7 @@ describe("applyCommand error mapping", () => {
     const room = playingRoom(game);
     // Seat 1 is seated but it is Seat 0's turn: authorization would be
     // not_your_turn, yet the stale version must win and mutate nothing.
-    const result = applyCommand(
-      room,
-      1,
-      { type: "endTurn", expectedVersion: room.version - 1 },
-      context(),
-    );
+    const result = apply(room, 1, { type: "endTurn", expectedVersion: room.version - 1 });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -134,12 +123,11 @@ describe("applyCommand error mapping", () => {
 describe("lobby rules", () => {
   it("rejects claiming a Monster another seated Operator holds", () => {
     const room = baseRoom();
-    const result = applyCommand(
-      room,
-      0,
-      { type: "claimMonster", monsterId: "kraken", expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, {
+      type: "claimMonster",
+      monsterId: "kraken",
+      expectedVersion: room.version,
+    });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -150,12 +138,11 @@ describe("lobby rules", () => {
 
   it("requires a claim before Ready", () => {
     const room = baseRoom();
-    const result = applyCommand(
-      room,
-      0,
-      { type: "setReady", ready: true, expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, {
+      type: "setReady",
+      ready: true,
+      expectedVersion: room.version,
+    });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -167,12 +154,7 @@ describe("lobby rules", () => {
   it("does not start until every occupied Seat is claimed and Ready", () => {
     const room = baseRoom();
     seat(room, 1).ready = false;
-    const result = applyCommand(
-      room,
-      0,
-      { type: "startGame", expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, { type: "startGame", expectedVersion: room.version });
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -182,19 +164,14 @@ describe("lobby rules", () => {
     expect(room.phase).toBe("lobby");
   });
 
-  it("starts the Game, clears lastResult, and increments gameNumber", () => {
+  it("starts a two-Seat Game, clears lastResult, and increments gameNumber", () => {
     const room = baseRoom();
     room.lastResult = { winnerSeat: 0, standings: [] };
     seat(room, 0).monsterId = "alienoid";
     seat(room, 0).ready = true;
     seat(room, 1).ready = true;
 
-    const result = applyCommand(
-      room,
-      0,
-      { type: "startGame", expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, { type: "startGame", expectedVersion: room.version });
 
     expect(result.ok).toBe(true);
     expect(room.phase).toBe("playing");
@@ -204,17 +181,35 @@ describe("lobby rules", () => {
     expect(room.version).toBe(1);
   });
 
+  it("claims six distinct Monsters and starts a six-Seat Game", () => {
+    const room = baseRoom();
+    for (let index = 0; index < room.seats.length; index += 1) {
+      const record = seat(room, index);
+      record.token = index === 0 ? "tok_host" : `tok_${index}`;
+      record.monsterId = MONSTER_IDS[index] ?? null;
+      record.ready = true;
+    }
+
+    const result = apply(room, 0, { type: "startGame", expectedVersion: room.version });
+
+    expect(result.ok).toBe(true);
+    expect(room.game?.monsters).toHaveLength(6);
+    expect(room.game?.monsters.map((monster) => monster.monsterId)).toEqual([
+      "alienoid",
+      "cyber-bunny",
+      "gigazaur",
+      "kraken",
+      "meka-dragon",
+      "the-king",
+    ]);
+  });
+
   it("kick revokes the token and returns its sockets for closing", () => {
     const room = baseRoom();
     const socket = { send: () => {}, close: () => {} };
     room.seats[1]?.sockets.add(socket);
 
-    const result = applyCommand(
-      room,
-      0,
-      { type: "kick", seat: 1, expectedVersion: room.version },
-      context(),
-    );
+    const result = apply(room, 0, { type: "kick", seat: 1, expectedVersion: room.version });
 
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -225,28 +220,89 @@ describe("lobby rules", () => {
   });
 });
 
+describe("Decisions", () => {
+  function roomWithDecisions(): Room {
+    return playingRoom(
+      gameWith({
+        phase: "awaitingYield",
+        decisions: [
+          {
+            id: "yield-1-0",
+            seat: 0,
+            kind: "yield",
+            attack: 4,
+            wounds: 2,
+            place: "city",
+          },
+          {
+            id: "yield-1-1",
+            seat: 1,
+            kind: "yield",
+            attack: 4,
+            wounds: 2,
+            place: "bay",
+          },
+        ],
+      }),
+    );
+  }
+
+  it("rejects an unknown Decision and another Seat with the v2 codes", () => {
+    const room = roomWithDecisions();
+    const unknown = apply(room, 0, {
+      type: "answerDecision",
+      decisionId: "yield-9-0",
+      response: "stay",
+      expectedVersion: room.version,
+    });
+    expect(unknown).toMatchObject({ ok: false, code: "unknown_decision" });
+
+    const wrongSeat = apply(room, 0, {
+      type: "answerDecision",
+      decisionId: "yield-1-1",
+      response: "stay",
+      expectedVersion: room.version,
+    });
+    expect(wrongSeat).toMatchObject({ ok: false, code: "not_your_turn" });
+    expect(room.version).toBe(4);
+  });
+
+  it("answers one Decision while the other stays pending", () => {
+    const room = roomWithDecisions();
+    const result = apply(room, 1, {
+      type: "answerDecision",
+      decisionId: "yield-1-1",
+      response: "stay",
+      expectedVersion: room.version,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(room.version).toBe(5);
+    expect(room.game?.phase).toBe("awaitingYield");
+    expect(room.game?.decisions?.map((decision) => decision.id)).toEqual(["yield-1-0"]);
+  });
+});
+
 describe("crown", () => {
   it("turns a 20 VP endTurn into lastResult and a lobby Room", () => {
+    const base = gameWith({});
     const game = gameWith({
       phase: "buying",
-      monsters: gameWith({}).monsters.map((monster) =>
+      monsters: base.monsters.map((monster) =>
         monster.seat === 0 ? { ...monster, vp: 20 } : monster,
       ),
     });
     const room = playingRoom(game);
-    const result = applyCommand(
-      room,
-      0,
-      { type: "endTurn", expectedVersion: room.version },
-      context(),
-    );
+    room.decisionDeadlines.set("yield-1-0", "2026-11-30T12:00:30.000Z");
+    const result = apply(room, 0, { type: "endTurn", expectedVersion: room.version });
 
     expect(result.ok).toBe(true);
     expect(room.phase).toBe("lobby");
     expect(room.game).toBeNull();
     expect(room.lastResult?.winnerSeat).toBe(0);
     expect(room.lastResult?.standings).toHaveLength(2);
-    expect(room.seats.every((seat) => !seat.ready)).toBe(true);
+    expect(room.decisionDeadlines.size).toBe(0);
+    expect(room.seats.every((roomSeat) => !roomSeat.ready)).toBe(true);
     expect(room.version).toBe(5);
     // Claims survive the crown for the rematch.
     expect(room.seats[0]?.monsterId).toBeNull();

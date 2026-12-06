@@ -28,8 +28,15 @@ export const CONTENT_PACK = "base-v2";
 /** v2 Rooms have six Seats (0..5), whether or not all are occupied. */
 export const MAX_SEATS = 6;
 
-/** Room-code normalization is shared with v1 and the server (ADR-0015). */
-export { CROCKFORD_ALPHABET, normalizeRoomCode } from "./common.js";
+/** Room-code normalization and join close codes are shared with v1 (ADR-0015). */
+export type { CloseReason } from "./common.js";
+export {
+  CLOSE_CODES,
+  CROCKFORD_ALPHABET,
+  closeDetails,
+  closeReasonForCode,
+  normalizeRoomCode,
+} from "./common.js";
 
 export const seatSchema = z
   .number()
@@ -124,6 +131,11 @@ export const commandSchema = z.discriminatedUnion("type", [
     ...expectedVersion,
     type: z.literal("buy"),
     slot: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+    /**
+     * Battery Monster only: Energy loaded from the reserve onto the card. The
+     * engine treats an omitted value as 0 and rejects it on every other card.
+     */
+    energy: z.number().int().nonnegative().optional(),
   }),
   z.object({ ...expectedVersion, type: z.literal("sweep") }),
   z.object({ ...expectedVersion, type: z.literal("endTurn") }),

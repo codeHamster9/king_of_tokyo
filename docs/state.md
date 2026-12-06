@@ -14,10 +14,12 @@ Wire shape and redaction rules are in `protocol.md`; this file is about who owns
 
 | Layer | Holds | Mutability |
 |---|---|---|
-| Engine `GameState` | deck order, Shop, discard, Monsters, turn, phase, dice, prompt, elimination order | **immutable**; `step()` returns a new Game |
-| `Room` | code, `hostSeat`, seats/claims/Ready/`connected`, `game` reference, `gameNumber`, `lastResult`, `version`, `promptDeadline`, `emptySince`, `revokedTokens` | one mutable record, written by `applyCommand()` |
+| Engine `GameState` | deck order, Shop, discard, Monsters, turn, phase, dice, Decisions, elimination order | **immutable**; `step()` returns a new Game |
+| `Room` | code, `hostSeat`, seats/claims/Ready/`connected`, `game` reference, `gameNumber`, `lastResult`, `version`, `decisionDeadlines`, `emptySince`, `revokedTokens` | one mutable record, written by `applyCommand()` |
 | Identity | `token → Operator`, `Operator → sockets` | mutable maps |
-| Policy | Yield deadline (`promptDeadline`), Abandon deadline, `emptySince` | deadlines plus timers |
+| Policy | Decision deadlines (`decisionDeadlines`), Abandon deadline, `emptySince` | deadlines plus timers |
+
+The server speaks protocol v2 (`docs/protocol.md`); the web client still speaks v1 until `IDA-30`. Everything below about the write path is version-neutral.
 
 The engine is pure: `step(game, command, pack, rng)` never mutates its input, never reads the clock, never touches a socket (ADR-0020). The Room is the thin shell around it. A legal Command swaps `room.game` for the returned Game, increments `room.version`, and reconciles timers.
 
@@ -47,7 +49,7 @@ Policy edits the same state through the same apply path:
 
 | Event | Change |
 |---|---|
-| Yield deadline (30 s) | re-check the prompt is still active, apply `stay`, version++, broadcast |
+| Decision deadline (30 s mandatory; 15 s optional in v2.1) | re-check that Decision is still pending, apply `stay` for its Seat, version++, broadcast |
 | Socket closes | `connected = false`, version++ so others see it, start the 60 s Abandon |
 | Reconnect inside grace | cancel Abandon, `connected = true`, version++, send the current Snapshot |
 | Abandon deadline (60 s) | remove the Operator, free the Seat, eliminate the Monster, pass Host, version++, broadcast |
@@ -56,7 +58,7 @@ Policy edits the same state through the same apply path:
 
 `eliminateMonster(game, seat)` is the engine’s policy-only transition: the server calls it when an Abandon deadline fires (ADR-0011, ADR-0020). It is not a Command and has no wire form; the outcome is the same as reaching 0 Life, including the last-standing crown.
 
-The Room’s `connected` flag is a projection of its socket set, but it lives in the Room record so it participates in the version and the Snapshot like any other state. `promptDeadline` is the server’s absolute Yield deadline and the only source for `prompt.deadline`; an unexpectedly null value falls back to `serverTime`, never a re-derived 30 s rule.
+The Room’s `connected` flag is a projection of its socket set, but it lives in the Room record so it participates in the version and the Snapshot like any other state. `decisionDeadlines` maps each pending Decision id to the server’s absolute deadline and is the only source for `decision.deadline`; an unexpectedly missing entry falls back to `serverTime`, never a re-derived 30 s rule. Several Decisions may be pending (City and Bay), so the policy runs one timer each.
 
 ### Redaction
 

@@ -8,6 +8,7 @@ import {
   createRoom,
   expectSilence,
   sessionCookie,
+  startGame,
   startServer,
   startTwoPlayerGame,
 } from "./ws-helpers.js";
@@ -36,17 +37,20 @@ async function withRoom(options: Parameters<typeof startServer>[0] = {}) {
 }
 
 describe("WebSocket join and broadcast", () => {
-  it("sends a full Snapshot to every connected Operator with a per-Seat `you`", async () => {
+  it("sends a full v2 Snapshot to every connected Operator with a per-Seat `you`", async () => {
     const { port, room } = await withRoom();
 
     const host = await connect(port, room.code, sessionCookie(room.token));
     const hostInitial = host.snapshot;
     expect(hostInitial?.version).toBe(1);
+    expect(hostInitial?.contentPack).toBe("base-v2");
+    expect(hostInitial?.room.seats).toHaveLength(6);
     expect(hostInitial?.you).toEqual({
       seat: 0,
       isHost: true,
       isYourTurn: false,
-      canAnswerPrompt: false,
+      canAnswerDecision: false,
+      private: { peekedCardIds: [] },
     });
     expect(hostInitial?.room.seats[0]).toMatchObject({ occupied: true, connected: true });
 
@@ -78,8 +82,56 @@ describe("WebSocket join and broadcast", () => {
   });
 });
 
+describe("six-Seat Rooms", () => {
+  it("starts a Game with two Seats", async () => {
+    const { port, room } = await withRoom();
+    const host = await connect(port, room.code, sessionCookie(room.token));
+    const guest = await connect(port, room.code);
+    await startTwoPlayerGame(host, guest);
+
+    const snapshot = latest(host);
+    expect(snapshot.game?.monsters).toHaveLength(2);
+    expect(snapshot.room.seats).toHaveLength(6);
+    expect(snapshot.room.phase).toBe("playing");
+  });
+
+  it("joins, claims, readies, and starts a Game with all six Seats", async () => {
+    const { port, room } = await withRoom();
+    const host = await connect(port, room.code, sessionCookie(room.token));
+    const guests = [];
+    for (let index = 0; index < 5; index += 1) {
+      guests.push(await connect(port, room.code));
+    }
+
+    const started = await startGame(host, guests);
+    expect(started.room.phase).toBe("playing");
+    expect(started.room.seats.filter((seat) => seat.occupied)).toHaveLength(6);
+    expect(started.room.seats.map((seat) => seat.monsterId)).toEqual([
+      "alienoid",
+      "cyber-bunny",
+      "gigazaur",
+      "kraken",
+      "meka-dragon",
+      "the-king",
+    ]);
+    expect(started.game?.monsters).toHaveLength(6);
+    expect(started.room.seats.every((seat) => seat.ready)).toBe(true);
+  });
+
+  it("does not start with fewer than two Operators", async () => {
+    const { port, room } = await withRoom();
+    const host = await connect(port, room.code, sessionCookie(room.token));
+
+    await act(host, [], { type: "claimMonster", monsterId: "alienoid" });
+    await act(host, [], { type: "setReady", ready: true });
+    host.send({ type: "startGame", expectedVersion: latest(host).version });
+    expect((await host.nextError()).code).toBe("illegal_phase");
+    expect(latest(host).room.phase).toBe("lobby");
+  });
+});
+
 describe("version checks", () => {
-  it("round-trips roll, commitRoll, a Yield answer, and endTurn through the engine", async () => {
+  it("round-trips roll, commitRoll, a Decision answer, and endTurn through the engine", async () => {
     const { port, room } = await withRoom();
     const host = await connect(port, room.code, sessionCookie(room.token));
     const guest = await connect(port, room.code);
@@ -96,17 +148,19 @@ describe("version checks", () => {
     snapshot = await act(turn, [other], { type: "commitRoll" });
     expect(snapshot.game?.phase).not.toBe("awaitingRoll");
 
-    if (snapshot.game?.phase === "awaitingYield" && snapshot.game.prompt !== null) {
-      const prompt = snapshot.game.prompt;
-      const defender = prompt.seat === 0 ? host : guest;
-      other = defender === host ? guest : host;
-      snapshot = await act(defender, [other], {
-        type: "answerPrompt",
-        promptId: prompt.id,
-        choice: "stay",
-      });
+    if (snapshot.game?.phase === "awaitingYield") {
+      for (const decision of [...(snapshot.game.decisions ?? [])]) {
+        const defender = decision.seat === 0 ? host : guest;
+        other = defender === host ? guest : host;
+        snapshot = await act(defender, [other], {
+          type: "answerDecision",
+          decisionId: decision.id,
+          response: "stay",
+        });
+      }
     }
     expect(snapshot.game?.phase).toBe("buying");
+    expect(snapshot.game?.decisions).toEqual([]);
 
     turn = clientForTurn(snapshot, host, guest);
     other = turn === host ? guest : host;
@@ -226,7 +280,7 @@ describe("authorization", () => {
 });
 
 describe("redaction", () => {
-  it("never sends the deck order or any token", async () => {
+  it("never sends the deck order, any token, or private data outside `you`", async () => {
     const tokens = ["HOST_SECRET_TOKEN", "GUEST_SECRET_TOKEN"];
     const { port, room } = await withRoom({ tokenFactory: () => tokens.shift() ?? "FALLBACK" });
     expect(room.token).toBe("HOST_SECRET_TOKEN");
@@ -246,11 +300,15 @@ describe("redaction", () => {
       expect(frame).not.toContain("HOST_SECRET_TOKEN");
       expect(frame).not.toContain("GUEST_SECRET_TOKEN");
       expect(frame).not.toMatch(/"deck"\s*:/);
+      expect(frame).not.toMatch(/"peekedCardIds"\s*:\s*\[[^\]]/);
     }
 
-    const latest = host.snapshot;
-    expect(latest?.game?.deckCount).toBe(19);
-    expect(latest?.game?.shop).toHaveLength(3);
+    const snapshot = latest(host);
+    expect(snapshot.game?.deckCount).toBe(63);
+    expect(snapshot.game?.shop).toHaveLength(3);
+    expect(snapshot.you.private).toEqual({ peekedCardIds: [] });
+    expect(snapshot.room).not.toHaveProperty("private");
+    expect(snapshot.game).not.toHaveProperty("private");
   });
 });
 
@@ -272,10 +330,10 @@ describe("join rejections", () => {
     expect(close).toEqual({ code: 4404, reason: "unknown_room" });
   });
 
-  it("rejects a fifth Operator when all four Seats are taken", async () => {
+  it("rejects a seventh Operator when all six Seats are taken", async () => {
     const { port, room } = await withRoom();
     await connect(port, room.code, sessionCookie(room.token));
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 5; index += 1) {
       await connect(port, room.code);
     }
 
@@ -351,5 +409,20 @@ describe("frame validation", () => {
     host.ws.send(JSON.stringify({ type: "dance", expectedVersion: 1 }));
     expect((await host.nextError()).code).toBe("unknown_command");
     expect(host.snapshot?.version).toBe(1);
+  });
+
+  it("rejects the removed v1 answerPrompt Command", async () => {
+    const { port, room } = await withRoom();
+    const host = await connect(port, room.code, sessionCookie(room.token));
+
+    host.ws.send(
+      JSON.stringify({
+        type: "answerPrompt",
+        promptId: "yield-1-1",
+        choice: "stay",
+        expectedVersion: latest(host).version,
+      }),
+    );
+    expect((await host.nextError()).code).toBe("unknown_command");
   });
 });

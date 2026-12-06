@@ -1,7 +1,8 @@
 import type { GameResult, GameState } from "@kot/engine";
+import { v2 } from "@kot/protocol";
 
-/** Every Room has exactly four Seats (ADR-0015). */
-export const ROOM_SEATS = 4;
+/** Every Room has exactly six Seats (ADR-0015, v2). */
+export const ROOM_SEATS = v2.MAX_SEATS;
 
 /**
  * The slice of a WebSocket the server needs. Keeping it structural lets the
@@ -37,8 +38,11 @@ export interface Room {
   readonly createdAt: number;
   /** Server-only: last moment the Room had no connected sockets (IDA-21). */
   emptySince: number | null;
-  /** Server-only: absolute Yield deadline for the live Prompt. */
-  promptDeadline: string | null;
+  /**
+   * Server-only: the absolute deadline of every pending Decision, keyed by
+   * Decision id. Policy writes it; the Snapshot is the only reader.
+   */
+  decisionDeadlines: Map<string, string>;
   /** Tokens revoked by kick; they cannot reconnect (ADR-0013). */
   readonly revokedTokens: Set<string>;
 }
@@ -64,7 +68,7 @@ export function createRoom(code: string, token: string, now: number): Room {
     version: 0,
     createdAt: now,
     emptySince: now,
-    promptDeadline: null,
+    decisionDeadlines: new Map(),
     revokedTokens: new Set(),
   };
 }
