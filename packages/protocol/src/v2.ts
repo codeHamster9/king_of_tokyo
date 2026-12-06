@@ -11,9 +11,8 @@ import {
 /**
  * Protocol v2 — the six-Seat, decision-driven wire contract.
  *
- * v2 lives in its own module and is exported as `v2` from the package root so
- * it can be built next to v1. The server swaps to it and the web drops v1 in
- * `IDA-29`/`IDA-30`; nothing here changes the v1 exports.
+ * The package root re-exports this module as the only wire contract (`IDA-30`
+ * removed the v1 exports). The server and web both import these names directly.
  *
  * Redaction rules are unchanged from v1 (ADR-0019): the Snapshot is full,
  * `you` is the only personalized block, hidden card knowledge sits in
@@ -28,7 +27,7 @@ export const CONTENT_PACK = "base-v2";
 /** v2 Rooms have six Seats (0..5), whether or not all are occupied. */
 export const MAX_SEATS = 6;
 
-/** Room-code normalization and join close codes are shared with v1 (ADR-0015). */
+/** Room-code normalization and join close codes are shared package helpers (ADR-0015). */
 export type { CloseReason } from "./common.js";
 export {
   CLOSE_CODES,

@@ -14,7 +14,7 @@ function renderLobby(snapshot = makeSnapshot(), disabled = false): { sent: Comma
 }
 
 describe("Lobby", () => {
-  it("renders the room code, join link, Host badge, and four Seats in order", () => {
+  it("renders the room code, join link, Host badge, and six Seats in order", () => {
     renderLobby();
 
     expect(screen.getByText("ABC123")).toBeTruthy();
@@ -22,11 +22,12 @@ describe("Lobby", () => {
     expect(screen.getByText("2 of 2 players connected")).toBeTruthy();
 
     const seats = screen.getAllByRole("article");
-    expect(seats).toHaveLength(4);
+    expect(seats).toHaveLength(6);
     expect(within(seats[0] as HTMLElement).getByText("Alienoid")).toBeTruthy();
     expect(within(seats[1] as HTMLElement).getByText("Cyber Bunny")).toBeTruthy();
     expect(within(seats[0] as HTMLElement).getByText("Host")).toBeTruthy();
     expect(within(seats[2] as HTMLElement).getByText("Empty")).toBeTruthy();
+    expect(within(seats[5] as HTMLElement).getByText("Empty")).toBeTruthy();
   });
 
   it("renders a Monster's art and keeps its name as text", () => {
@@ -44,6 +45,8 @@ describe("Lobby", () => {
           makeSeat(1, { occupied: true, monsterId: "cyber-bunny", connected: true }),
           makeSeat(2),
           makeSeat(3),
+          makeSeat(4),
+          makeSeat(5),
         ],
       },
     });
@@ -82,6 +85,8 @@ describe("Lobby", () => {
           makeSeat(1, { occupied: true, monsterId: "cyber-bunny", ready: true, connected: true }),
           makeSeat(2),
           makeSeat(3),
+          makeSeat(4),
+          makeSeat(5),
         ],
       },
     });
@@ -98,6 +103,8 @@ describe("Lobby", () => {
           makeSeat(1, { occupied: true, connected: true }),
           makeSeat(2),
           makeSeat(3),
+          makeSeat(4),
+          makeSeat(5),
         ],
       },
     });
@@ -121,6 +128,8 @@ describe("Lobby", () => {
           makeSeat(1, { occupied: true, monsterId: "cyber-bunny", ready: true, connected: true }),
           makeSeat(2),
           makeSeat(3),
+          makeSeat(4),
+          makeSeat(5),
         ],
       },
     });
@@ -129,6 +138,26 @@ describe("Lobby", () => {
     const start = screen.getByRole("button", { name: "Start Game" }) as HTMLButtonElement;
     expect(start.disabled).toBe(false);
     expect(screen.queryByText("Every player must be ready.")).toBeNull();
+    fireEvent.click(start);
+    expect(sent).toEqual([{ type: "startGame" }]);
+  });
+
+  it("fills all six Seats and starts a six-player Game", () => {
+    const ids = ["alienoid", "cyber-bunny", "gigazaur", "kraken", "meka-dragon", "the-king"];
+    const snapshot = makeSnapshot({
+      room: {
+        seats: ids.map((monsterId, seat) =>
+          makeSeat(seat, { occupied: true, monsterId, ready: true, connected: true }),
+        ),
+      },
+    });
+    const { sent } = renderLobby(snapshot);
+
+    expect(screen.getAllByRole("article")).toHaveLength(6);
+    expect(screen.getByRole("article", { name: "Seat 6: The King" })).toBeTruthy();
+    expect(screen.getByText("6 of 6 players connected")).toBeTruthy();
+    const start = screen.getByRole("button", { name: "Start Game" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(false);
     fireEvent.click(start);
     expect(sent).toEqual([{ type: "startGame" }]);
   });

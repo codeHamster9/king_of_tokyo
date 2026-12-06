@@ -35,11 +35,11 @@ Transitions:
 ## Lobby
 
 - Header: room code, a copyable join link to the bare `/r/:code`, Host badge, connected count.
-- Four Seat cards in fixed seat order: Monster name and art, or “Empty”, plus `Ready` and `Host` markers and a connected dot.
+- Six Seat cards in fixed seat order: Monster name and art, or “Empty”, plus `Ready` and `Host` markers and a connected dot.
 - Your own card: **Claim** (Monster picker), **Release** (if claimed), **Ready** / **Not ready**.
 - Host card actions on other Seats: **Kick**, lobby only.
 - If `lastResult` is set, a **View last result** link to `/r/:code/result`; it disappears when the next `startGame` clears the result.
-- **Start Game** on the Host’s bar, disabled until 2–4 Seats are occupied, all claimed, and all Ready. The disabled reason is shown as text, not a tooltip.
+- **Start Game** on the Host’s bar, disabled until 2–6 Seats are occupied, all claimed, and all Ready. The disabled reason is shown as text, not a tooltip.
 - Empty Monsters are greyed in the picker; a claim held by another Seat is not selectable.
 - No lobby chat, no spectators, no invite list. The link is the invitation.
 
@@ -53,18 +53,20 @@ Three regions, all read-only except the action bar:
   - Roll counter: `throw 2 of 3`.
   - Shop: three slots with card name, cost, and Keep/Discard type; empty slots render as “Sold out” when `shop[i] === null`.
   - Deck and discard counts; the deck count only, never the order.
-- **Sides** — one Monster board per Seat: Life (current/max), Victory Points, Energy, Keep cards, Tokyo placement, and an Eliminated state. The acting Seat is highlighted; the Tokyo holder is marked CITY.
+- **Sides** — one Monster board per Seat: Life (current/max), Victory Points, Energy, Keep cards, Tokyo placement, and an Eliminated state. The acting Seat is highlighted; the Tokyo holder is marked CITY. Your own board is anchored, and one Tokyo region holds a labelled City slot and, at 5–6 players only, a labelled Bay slot.
 - **Action bar** — only the controls legal for this Operator in this phase are enabled; everything else is either hidden or disabled with a reason. One Command in flight (`pending`) disables the bar.
 
-### Yield prompt
+### Yield decision
 
-A modal, not an inline banner, and only for the defender:
+Decisions are one generic queue, not one field. The server may send several pending Decisions (a 5–6 player Attack can issue a City Yield and a Bay Yield at once):
 
-- Shows the Attack that caused it, the Wounds taken, and the Life remaining, all from `prompt.attack`, `prompt.wounds`, and the Monster view.
-- **Stay** and **Leave** buttons; **Leave** names the consequence (“you leave Tokyo; the attacker enters”).
-- Countdown in whole seconds from `prompt.deadline`, using the `serverTime` offset; at zero the modal closes on the next Snapshot (the server has already applied Stay).
-- Everyone else sees a non-blocking banner: “<Monster> is deciding whether to leave Tokyo”, with the same countdown. They get no buttons.
-- The modal cannot be dismissed by clicking outside or pressing Escape; staying is a real choice with a timeout.
+- The client shows **one modal at a time**, for the earliest `decision.deadline`, and only to that Decision's Seat. A pending-count badge shows how many of your Decisions are waiting.
+- Every other Decision is a non-blocking banner with the same countdown; banners have no buttons.
+- A Yield modal shows the Attack, the Wounds taken, the Life remaining, and whether City or Bay is defended. A defender holding Jets also sees the conditional copy: leaving waives the deferred Wound, staying takes it.
+- **Stay** and **Leave** buttons come from `decision.responses`; **Leave** names the consequence (“you leave Tokyo City; the attacker enters”).
+- Countdown in whole seconds from `decision.deadline`, using the `serverTime` offset; at zero the modal closes on the next Snapshot (the server has already applied the default).
+- The modal cannot be dismissed by clicking outside or pressing Escape; answering is a real choice with a timeout.
+- Optional reactions default to **Pass** server-side; the client renders the response list it is given, never a local default. v2.0 has only Yield.
 
 ## Result
 
@@ -86,7 +88,7 @@ A standalone screen at `/r/:code/result`, rendered from `room.lastResult` alone.
 | `awaitingRoll`, no throw | Roll | nothing |
 | `awaitingRoll`, 1–2 throws | select dice, Reroll, Commit | nothing |
 | `awaitingRoll`, 3 throws | Commit | nothing |
-| `awaitingYield` | Stay / Leave (modal) | countdown banner only |
+| `awaitingYield` | earliest pending Decision’s Stay / Leave (modal) | other Decisions as countdown banners |
 | `buying` | Buy per affordable slot, Sweep, End Turn | nothing |
 
 Reroll is disabled with no dice selected; Commit is disabled before the first throw. Buy is disabled per slot when Energy is short, the slot is empty, or it is not your Turn; Sweep is disabled below 2 Energy or with an empty Shop; End Turn is always available in `buying`.

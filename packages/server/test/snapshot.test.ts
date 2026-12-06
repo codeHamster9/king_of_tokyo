@@ -1,6 +1,6 @@
 import { BASE_V2 } from "@kot/content";
 import type { GameState } from "@kot/engine";
-import { v2 } from "@kot/protocol";
+import { snapshotSchema } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";
 import { buildSnapshot } from "../src/snapshot.js";
@@ -103,8 +103,8 @@ describe("snapshot projection v2", () => {
     const playing = buildSnapshot(roomWithGame(), 0, NOW, options());
     const lobby = buildSnapshot(createRoom("ABC123", SECRET_TOKEN, NOW), 0, NOW, options());
 
-    expect(v2.snapshotSchema.safeParse(playing).success).toBe(true);
-    expect(v2.snapshotSchema.safeParse(lobby).success).toBe(true);
+    expect(snapshotSchema.safeParse(playing).success).toBe(true);
+    expect(snapshotSchema.safeParse(lobby).success).toBe(true);
   });
 
   it("carries the acting Seat's display values and the Decision payload and deadline", () => {

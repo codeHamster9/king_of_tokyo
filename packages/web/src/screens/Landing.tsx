@@ -47,7 +47,7 @@ export function Landing({ createRoom, onJoin, error = null }: LandingProps) {
   return (
     <main className="screen landing">
       <h1>King of Tokyo</h1>
-      <p className="tagline">A private digital table for 2–4 Monsters.</p>
+      <p className="tagline">A private digital table for 2–6 Monsters.</p>
 
       <section className="panel" aria-label="Create a Room">
         <h2>Create a Room</h2>

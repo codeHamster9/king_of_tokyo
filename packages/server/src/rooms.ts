@@ -1,8 +1,8 @@
 import type { GameResult, GameState } from "@kot/engine";
-import { v2 } from "@kot/protocol";
+import { MAX_SEATS } from "@kot/protocol";
 
 /** Every Room has exactly six Seats (ADR-0015, v2). */
-export const ROOM_SEATS = v2.MAX_SEATS;
+export const ROOM_SEATS = MAX_SEATS;
 
 /**
  * The slice of a WebSocket the server needs. Keeping it structural lets the

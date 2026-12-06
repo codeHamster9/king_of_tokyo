@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it } from "vitest";
 import { Table } from "../src/screens/Table";
 import type { CommandBody } from "../src/store";
-import { makeMonster, makeSnapshot } from "./fixtures";
+import { makeDecision, makeMonster, makeSnapshot } from "./fixtures";
 
 afterEach(cleanup);
 
@@ -31,6 +31,14 @@ function renderTable(
   );
   const view = render(element(snapshot));
   return { sent, rerender: (next) => view.rerender(element(next)) };
+}
+
+/** A Game with `players` Monsters in Seat order, starting at Seat 0. */
+function monstersFor(players: number) {
+  const ids = ["alienoid", "cyber-bunny", "gigazaur", "kraken", "meka-dragon", "the-king"];
+  return Array.from({ length: players }, (_, seat) =>
+    makeMonster(seat, { monsterId: ids[seat] ?? "alienoid" }),
+  );
 }
 
 describe("Table top bar and Monster boards", () => {
@@ -70,6 +78,22 @@ describe("Table top bar and Monster boards", () => {
     expect(bunny.querySelector("img")?.getAttribute("src")).toBe("/monsters/cyber-bunny.svg");
   });
 
+  it("anchors the own board separately from the opponent grid", () => {
+    renderTable(
+      makeSnapshot({
+        room: { phase: "playing" },
+        game: { monsters: monstersFor(3) },
+        you: { seat: 1 },
+      }),
+    );
+
+    const own = screen.getByTestId("own-board");
+    expect(within(own).getByRole("article", { name: /Cyber Bunny board/i })).toBeTruthy();
+    const opponents = screen.getByTestId("opponent-boards");
+    expect(within(opponents).getByRole("article", { name: /Alienoid board/i })).toBeTruthy();
+    expect(within(opponents).queryByRole("article", { name: /Cyber Bunny board/i })).toBeNull();
+  });
+
   it("marks eliminated Monsters", () => {
     const snapshot = makeSnapshot({
       room: { phase: "playing" },
@@ -83,6 +107,66 @@ describe("Table top bar and Monster boards", () => {
     renderTable(snapshot);
     const alienoid = screen.getByRole("article", { name: /Alienoid board/i });
     expect(within(alienoid).getByText("Eliminated")).toBeTruthy();
+    expect(alienoid.getAttribute("data-eliminated")).toBe("true");
+  });
+});
+
+describe("Tokyo City and Bay", () => {
+  it("shows one Tokyo region with a City slot and no Bay at 2–4 players", () => {
+    for (const players of [2, 3, 4]) {
+      renderTable(
+        makeSnapshot({
+          room: { phase: "playing" },
+          game: { monsters: monstersFor(players) },
+        }),
+      );
+      expect(screen.getByTestId("tokyo-region")).toBeTruthy();
+      const city = screen.getByTestId("tokyo-city");
+      expect(within(city).getByText("City")).toBeTruthy();
+      expect(within(city).getByText("Empty")).toBeTruthy();
+      expect(screen.queryByTestId("tokyo-bay")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows City and Bay at 5–6 players and names the occupying Monsters", () => {
+    for (const players of [5, 6]) {
+      renderTable(
+        makeSnapshot({
+          room: { phase: "playing" },
+          game: {
+            monsters: monstersFor(players).map((monster, index) =>
+              index === 0
+                ? { ...monster, place: "city" as const }
+                : index === 1
+                  ? { ...monster, place: "bay" as const }
+                  : monster,
+            ),
+          },
+        }),
+      );
+      const city = screen.getByTestId("tokyo-city");
+      const bay = screen.getByTestId("tokyo-bay");
+      expect(within(city).getByText("City")).toBeTruthy();
+      expect(within(bay).getByText("Bay")).toBeTruthy();
+      expect(city.getAttribute("data-occupied")).toBe("true");
+      expect(bay.getAttribute("data-occupied")).toBe("true");
+      expect(within(city).getByText("Alienoid")).toBeTruthy();
+      expect(within(bay).getByText("Cyber Bunny")).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("renders an empty Bay slot when no Monster holds it", () => {
+    renderTable(
+      makeSnapshot({
+        room: { phase: "playing" },
+        game: { monsters: monstersFor(5) },
+      }),
+    );
+    const bay = screen.getByTestId("tokyo-bay");
+    expect(within(bay).getByText("Empty")).toBeTruthy();
+    expect(bay.getAttribute("data-occupied")).toBe("false");
   });
 });
 
@@ -293,52 +377,87 @@ describe("Shop and buying", () => {
   });
 });
 
-describe("Yield prompt", () => {
-  const prompt = {
-    id: "prompt-1",
-    seat: 0,
-    kind: "yield" as const,
-    deadline: "2026-01-01T00:00:25.000Z",
-    attack: 3,
-    wounds: 2,
-  };
-
-  function yieldSnapshot(you: { canAnswerPrompt: boolean; seat?: number }) {
+describe("Decision queue", () => {
+  function yieldSnapshot(
+    decisions: ReturnType<typeof makeDecision>[],
+    you: Partial<{ seat: number; canAnswerDecision: boolean }> = {},
+  ) {
     return makeSnapshot({
       serverTime: "2026-01-01T00:00:00.000Z",
       room: { phase: "playing", gameNumber: 1 },
       game: {
         phase: "awaitingYield",
-        prompt,
+        decisions,
         monsters: [
           makeMonster(0, { life: 4, maxLife: 10 }),
           makeMonster(1, { monsterId: "cyber-bunny" }),
         ],
       },
-      you: { seat: 0, ...you },
+      you: { seat: 0, canAnswerDecision: true, ...you },
     });
   }
 
-  it("shows the defender a modal with Life left and a countdown, and sends Stay or Leave", () => {
-    const { sent } = renderTable(yieldSnapshot({ canAnswerPrompt: true }), {
-      now: () => 0,
-    });
+  it("shows the defender one modal with Attack, Wounds, Life left, place, and a countdown", () => {
+    const { sent } = renderTable(
+      yieldSnapshot([
+        makeDecision({ id: "decision-1", payload: { attack: 3, wounds: 2, place: "city" } }),
+      ]),
+      { now: () => 0 },
+    );
 
     const dialog = screen.getByRole("dialog", { name: /yield/i });
     expect(within(dialog).getByText(/Attack 3, Wounds taken 2/)).toBeTruthy();
     expect(within(dialog).getByText(/Life remaining: 4\/10/)).toBeTruthy();
-    expect(within(dialog).getByRole("timer").textContent).toBe("25s");
+    expect(within(dialog).getByText(/wounded in Tokyo City/)).toBeTruthy();
+    expect(within(dialog).getByRole("timer").textContent).toBe("30s");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Stay" }));
-    expect(sent).toEqual([{ type: "answerPrompt", promptId: "prompt-1", choice: "stay" }]);
+    expect(sent).toEqual([{ type: "answerDecision", decisionId: "decision-1", response: "stay" }]);
   });
 
-  it("names the Leave consequence and sends leave", () => {
-    const { sent } = renderTable(yieldSnapshot({ canAnswerPrompt: true }));
+  it("names the Leave consequence and sends leave for the Bay", () => {
+    const { sent } = renderTable(
+      yieldSnapshot([
+        makeDecision({ id: "decision-bay", payload: { attack: 4, wounds: 1, place: "bay" } }),
+      ]),
+    );
     const dialog = screen.getByRole("dialog", { name: /yield/i });
-    expect(within(dialog).getByText(/you leave Tokyo; the attacker enters/i)).toBeTruthy();
+    expect(within(dialog).getByText(/you leave Tokyo Bay; the attacker enters/i)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
-    expect(sent).toEqual([{ type: "answerPrompt", promptId: "prompt-1", choice: "leave" }]);
+    expect(sent).toEqual([
+      { type: "answerDecision", decisionId: "decision-bay", response: "leave" },
+    ]);
+  });
+
+  it("renders one modal at a time, earliest deadline first, with a pending count", () => {
+    const early = makeDecision({
+      id: "decision-early",
+      deadline: "2026-01-01T00:00:10.000Z",
+      payload: { attack: 2, wounds: 1, place: "city" },
+    });
+    const late = makeDecision({
+      id: "decision-late",
+      deadline: "2026-01-01T00:00:25.000Z",
+      payload: { attack: 5, wounds: 3, place: "bay" },
+    });
+    const { sent, rerender } = renderTable(yieldSnapshot([late, early]), { now: () => 0 });
+
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog").textContent).toContain("Attack 2, Wounds taken 1");
+    expect(screen.getByTestId("decision-pending").textContent).toBe("2 decisions pending");
+    expect(screen.getByTestId("decision-queue").textContent).toBe("1 more decision waiting.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+    expect(sent).toEqual([
+      { type: "answerDecision", decisionId: "decision-early", response: "stay" },
+    ]);
+
+    // The next Snapshot drops the answered Decision; the later one takes the modal.
+    rerender(yieldSnapshot([late]));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog").textContent).toContain("Attack 5, Wounds taken 3");
+    expect(screen.getByTestId("decision-pending").textContent).toBe("1 decision pending");
+    expect(screen.queryByTestId("decision-queue")).toBeNull();
   });
 
   it("uses the serverTime offset rather than the local clock", () => {
@@ -348,10 +467,10 @@ describe("Yield prompt", () => {
         room: { phase: "playing" },
         game: {
           phase: "awaitingYield",
-          prompt: { ...prompt, deadline: new Date(35_000).toISOString() },
+          decisions: [makeDecision({ id: "decision-1", deadline: new Date(35_000).toISOString() })],
           monsters: [makeMonster(0, { life: 4 }), makeMonster(1)],
         },
-        you: { canAnswerPrompt: true },
+        you: { canAnswerDecision: true },
       }),
       { now: () => 0 },
     );
@@ -359,11 +478,57 @@ describe("Yield prompt", () => {
   });
 
   it("shows everyone else a banner with no buttons and no dialog", () => {
-    renderTable(yieldSnapshot({ canAnswerPrompt: false }), { now: () => 0 });
+    renderTable(
+      yieldSnapshot([makeDecision({ id: "decision-1", seat: 0 })], {
+        seat: 1,
+        canAnswerDecision: false,
+      }),
+      { now: () => 0 },
+    );
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stay" })).toBeNull();
-    expect(screen.getByText(/Alienoid is deciding whether to leave Tokyo/i)).toBeTruthy();
-    expect(screen.getByRole("timer").textContent).toBe("25s");
+    expect(screen.getByText(/Alienoid is deciding whether to leave Tokyo City/i)).toBeTruthy();
+    expect(screen.getByRole("timer").textContent).toBe("30s");
+  });
+
+  it("shows several public Decisions as non-blocking banners", () => {
+    renderTable(
+      yieldSnapshot(
+        [
+          makeDecision({ id: "decision-a", seat: 1 }),
+          makeDecision({
+            id: "decision-b",
+            seat: 1,
+            payload: { attack: 1, wounds: 0, place: "bay" },
+          }),
+        ],
+        { seat: 0, canAnswerDecision: false },
+      ),
+    );
+    expect(screen.getAllByTestId("decision-banner")).toHaveLength(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("adds the conditional Jets copy only when the defender keeps Jets", () => {
+    const decisions = [makeDecision({ id: "decision-1" })];
+    const { rerender } = renderTable(yieldSnapshot(decisions, { seat: 0 }), { now: () => 0 });
+    expect(screen.queryByText(/Jets defers this Wound/i)).toBeNull();
+
+    rerender(
+      makeSnapshot({
+        serverTime: "2026-01-01T00:00:00.000Z",
+        room: { phase: "playing" },
+        game: {
+          phase: "awaitingYield",
+          decisions,
+          monsters: [makeMonster(0, { life: 4, keeps: ["card.jets"] }), makeMonster(1)],
+        },
+        you: { canAnswerDecision: true },
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: /yield/i });
+    expect(within(dialog).getByText(/Jets defers this Wound/i)).toBeTruthy();
+    expect(within(dialog).getByText(/If you do not answer, this defaults to Stay/i)).toBeTruthy();
   });
 });

@@ -1,6 +1,6 @@
 import { BASE_V2 } from "@kot/content";
 import type { GameState, MonsterState, Rng } from "@kot/engine";
-import type { CommandV2 as Command, SnapshotV2 as Snapshot, v2 } from "@kot/protocol";
+import type { Command, ServerMessage, Snapshot } from "@kot/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HubOptions, RoomHub } from "../src/hub.js";
 import type { Room, SocketLike } from "../src/rooms.js";
@@ -28,8 +28,8 @@ class FakeSocket implements SocketLike {
     this.closed = { code, reason };
   }
 
-  messages(): v2.ServerMessage[] {
-    return this.frames.map((frame) => JSON.parse(frame) as v2.ServerMessage);
+  messages(): ServerMessage[] {
+    return this.frames.map((frame) => JSON.parse(frame) as ServerMessage);
   }
 
   snapshots(): Snapshot[] {

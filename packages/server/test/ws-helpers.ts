@@ -1,12 +1,9 @@
 import type { AddressInfo } from "node:net";
-import type { CommandV2 as Command, SnapshotV2 as Snapshot, v2 } from "@kot/protocol";
+import type { Command, ErrorMessage, ServerMessage, Snapshot } from "@kot/protocol";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { ROOM_COOKIE } from "../src/cookie.js";
 import { createServer, type ServerOptions } from "../src/server.js";
-
-export type ServerMessage = v2.ServerMessage;
-export type ErrorMessage = v2.ErrorMessage;
 
 export const webRoot = new URL("./fixtures/web/", import.meta.url).pathname;
 
