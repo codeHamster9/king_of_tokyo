@@ -82,7 +82,7 @@ function options() {
 }
 
 describe("snapshot projection v2", () => {
-  it("copies the public Game and omits the deck, tokens, and private data outside `you`", () => {
+  it("copies the public Game and omits the deck and private data outside `you`", () => {
     const room = roomWithGame();
     const snapshot = buildSnapshot(room, 0, NOW, options());
     const serialized = JSON.stringify(snapshot);
@@ -241,7 +241,7 @@ describe("snapshot projection v2", () => {
     expect(JSON.stringify(owner.game)).not.toContain("card.top-secret");
   });
 
-  it("keeps tokens and the deck order out of every Snapshot", () => {
+  it("exposes tokens and a Mimic copy as public table state but never the deck order", () => {
     const room = roomWithGame();
     const game = room.game;
     if (game === null) {
@@ -263,10 +263,34 @@ describe("snapshot projection v2", () => {
     const snapshot = buildSnapshot(room, 1, NOW, options());
     const serialized = JSON.stringify(snapshot);
 
-    expect(snapshot.game?.monsters[0]).not.toHaveProperty("tokens");
-    expect(snapshot.game?.monsters[0]).not.toHaveProperty("mimic");
-    expect(serialized).not.toContain("poison");
-    expect(serialized).not.toContain("shrink");
+    expect(snapshot.game?.monsters[0]?.tokens).toEqual({ poison: 1, shrink: 2, smoke: 3 });
+    expect(snapshot.game?.monsters[0]?.mimic).toEqual({
+      cardId: "card.armor-plating",
+      seat: 1,
+    });
+    expect(serialized).toContain("poison");
     expect(serialized).not.toContain("secret-card-a");
+    expect(serialized).not.toMatch(/"deck"/);
+  });
+
+  it("exposes queued extra turns, the Turn's dice penalty, and Shields", () => {
+    const room = roomWithGame();
+    const game = room.game;
+    if (game === null) {
+      throw new Error("expected a Game");
+    }
+    room.game = {
+      ...game,
+      turn: { seat: 0, number: 2, dicePenalty: 1 },
+      extraTurns: [{ seat: 0, dicePenalty: 2 }],
+      shields: [0],
+    } as GameState;
+
+    const snapshot = buildSnapshot(room, 0, NOW, options());
+
+    expect(snapshot.game?.turn.dicePenalty).toBe(1);
+    expect(snapshot.game?.extraTurns).toEqual([{ seat: 0, dicePenalty: 2 }]);
+    expect(snapshot.game?.shields).toEqual([0]);
+    expect(snapshotSchema.safeParse(snapshot).success).toBe(true);
   });
 });

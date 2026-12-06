@@ -49,3 +49,19 @@ export function monsterArtUrl(monsterId: string | null): string | null {
   const art = monsterById(monsterId)?.art;
   return art === undefined ? null : `/${art}.svg`;
 }
+
+/**
+ * Whether a `targetDie` choice also needs the new face. Only cards whose die
+ * change is "any result" (Plot Twist) do; Herd Culler's printed 1 is fixed.
+ * This reads the static card text for display, not a rule.
+ */
+export function choiceNeedsFace(cardId: string, triggerIndex: number): boolean {
+  const effect = cardById(cardId)?.effects[triggerIndex];
+  if (effect === undefined) {
+    return false;
+  }
+  if (effect.type !== "activated" && effect.type !== "trigger") {
+    return false;
+  }
+  return effect.effects.some((nested) => nested.type === "changeDie" && nested.anyResult === true);
+}

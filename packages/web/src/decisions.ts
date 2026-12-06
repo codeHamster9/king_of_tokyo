@@ -2,9 +2,8 @@ import type { Decision, DecisionResponse, MonsterView, TokyoPlace } from "@kot/p
 
 /**
  * A Decision's responses are server-authored and ordered; the client never
- * invents a legal answer. `pass` is not part of v2.0 (only Yield's stay/leave),
- * but the label table already covers the optional reaction class so a v2.1
- * Decision renders without a client change.
+ * invents a legal answer. Yield answers stay/leave; v2.1 optional pauses answer
+ * accept/pass (ADR-0023, ADR-0026).
  */
 export function responseLabel(response: DecisionResponse | string): string {
   switch (response) {
@@ -12,6 +11,8 @@ export function responseLabel(response: DecisionResponse | string): string {
       return "Stay";
     case "leave":
       return "Leave";
+    case "accept":
+      return "Accept";
     case "pass":
       return "Pass";
     default:

@@ -263,17 +263,33 @@ interface RoomSeat {
 interface GameView {
   phase: "awaitingRoll" | "awaitingYield" | "buying";
   firstSeat: number;
-  turn: { seat: number; number: number };
+  turn: { seat: number; number: number; dicePenalty: number };
   monsters: MonsterView[];
   dice: Face[];
   diceCount: number;
   rollsUsed: 0 | 1 | 2 | 3 | 4;
   throwsPerTurn: number;
   decisions: Decision[];         // every pending Decision; may be several
+  extraTurns: { seat: number; dicePenalty: number }[]; // queued at end of Turn
+  shields: number[];             // Seats protected from damage this Turn
   shop: (string | null)[];
   shopCosts: (number | null)[];
   deckCount: number;             // never the deck order
   discard: string[];
+}
+
+interface MonsterView {
+  seat: number;
+  monsterId: string;
+  life: number;
+  maxLife: number;
+  vp: number;
+  energy: number;
+  place: "outside" | "city" | "bay";
+  keeps: string[];
+  tokens: { poison: number; shrink: number; smoke: number }; // public counters
+  mimic: { cardId: string; seat: number } | null;            // copied Keep
+  eliminated: boolean;
 }
 
 interface YouView {
@@ -364,7 +380,7 @@ Room rules differ from the v1 section only in size: `startGame` needs 2–6 occu
 
 ### Redaction and errors
 
-- Deck order and tokens never appear in a v2 Snapshot; only `deckCount` crosses the socket. Tokens stay hidden until IDA-35 renders them.
+- Deck order never appears in a v2 Snapshot; only `deckCount` crosses the socket. Tokens, a Mimic copy, queued extra turns, and Shields are public table state since IDA-35.
 - `game` is identical for every recipient; `you` is the only personalized block, and hidden knowledge lives in `you.private` (ADR-0019, ADR-0023).
 - `you.private.peekedCardIds` lists cards that Operator has peeked. It is empty for every other Operator and never appears in `game`.
 - `unknown_decision` replaces `unknown_prompt`. The remaining error codes and the join close codes are unchanged.

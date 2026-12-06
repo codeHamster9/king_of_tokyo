@@ -77,6 +77,8 @@ function GameTable({
   const otherDecisions = decisionsForOthers(decisions, you.seat);
   const activeDecision = you.canAnswerDecision ? ownQueue[0] : undefined;
   const pendingCount = ownQueue.length;
+  const peekedCardIds = [...new Set(you.private.peekedCardIds)];
+  const extraTurnFor = (seat: number) => game.extraTurns.find((grant) => grant.seat === seat);
 
   const bay = bayVisible(game.monsters.length);
   const cityMonster = tokyoOccupant(game, "city");
@@ -119,6 +121,11 @@ function GameTable({
         <p>Turn {game.turn.number}</p>
         <p>{acting === undefined ? "No acting Monster" : monsterName(acting.monsterId)}</p>
         <p>{PHASE_LABELS[game.phase]}</p>
+        {game.turn.dicePenalty > 0 && (
+          <p className="dice-penalty" data-testid="dice-penalty">
+            Dice penalty −{game.turn.dicePenalty}
+          </p>
+        )}
         {pendingCount > 0 && (
           <span
             className="badge decision-badge"
@@ -135,6 +142,18 @@ function GameTable({
           aria-label={connected ? "Connected" : "Disconnected"}
         />
       </header>
+
+      {peekedCardIds.length > 0 && (
+        <section className="peek" aria-label="Your private peek" data-testid="private-peek">
+          <h2>Private peek</h2>
+          <p className="decision-note">Only you can see these cards.</p>
+          <ul>
+            {peekedCardIds.map((cardId) => (
+              <li key={cardId}>{cardName(cardId)}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {otherDecisions.map((decision) => {
         const monster = decisionMonster(game.monsters, decision.seat);
@@ -157,7 +176,13 @@ function GameTable({
               <p className="empty">No Monster</p>
             </article>
           ) : (
-            <MonsterBoard monster={ownMonster} acting={ownMonster.seat === game.turn.seat} isYou />
+            <MonsterBoard
+              monster={ownMonster}
+              acting={ownMonster.seat === game.turn.seat}
+              shielded={game.shields.includes(ownMonster.seat)}
+              extraTurn={extraTurnFor(ownMonster.seat)}
+              isYou
+            />
           )}
         </section>
 
@@ -177,6 +202,8 @@ function GameTable({
                 key={monster.seat}
                 monster={monster}
                 acting={monster.seat === game.turn.seat}
+                shielded={game.shields.includes(monster.seat)}
+                extraTurn={extraTurnFor(monster.seat)}
               />
             ))}
         </section>
@@ -291,15 +318,23 @@ function GameTable({
 
       {activeDecision !== undefined && (
         <DecisionModal
+          key={activeDecision.id}
           decision={activeDecision}
           monster={ownMonster ?? null}
+          monsters={game.monsters}
+          dice={game.dice}
           monsterName={monsterName(ownMonster?.monsterId ?? null)}
           serverTime={snapshot.serverTime}
           now={now}
           pendingCount={pendingCount}
           disabled={disabled}
-          onAnswer={(decisionId, response) =>
-            onCommand({ type: "answerDecision", decisionId, response })
+          onAnswer={(decisionId, response, answer) =>
+            onCommand({
+              type: "answerDecision",
+              decisionId,
+              response,
+              ...(answer === undefined ? {} : { answer }),
+            })
           }
         />
       )}
@@ -387,10 +422,24 @@ function Shop({ game, energy, canBuy, onCommand }: ShopProps) {
 interface MonsterBoardProps {
   monster: MonsterView;
   acting: boolean;
+  shielded?: boolean;
+  extraTurn?: { seat: number; dicePenalty: number } | undefined;
   isYou?: boolean;
 }
 
-function MonsterBoard({ monster, acting, isYou = false }: MonsterBoardProps) {
+function MonsterBoard({
+  monster,
+  acting,
+  shielded = false,
+  extraTurn,
+  isYou = false,
+}: MonsterBoardProps) {
+  const tokens = monster.tokens;
+  const counters = [
+    { key: "poison", label: "Poison", count: tokens.poison },
+    { key: "shrink", label: "Shrink", count: tokens.shrink },
+    { key: "smoke", label: "Smoke", count: tokens.smoke },
+  ].filter((counter) => counter.count > 0);
   return (
     <article
       className={`board${acting ? " is-acting" : ""}${isYou ? " is-you" : ""}${
@@ -411,6 +460,16 @@ function MonsterBoard({ monster, acting, isYou = false }: MonsterBoardProps) {
         {isYou && <span className="badge">You</span>}
         {monster.place === "city" && <span className="badge place">CITY</span>}
         {monster.place === "bay" && <span className="badge place">BAY</span>}
+        {shielded && (
+          <span className="badge shield" data-testid={`shield-${monster.seat}`}>
+            SHIELDED
+          </span>
+        )}
+        {extraTurn !== undefined && (
+          <span className="badge extra-turn" data-testid={`extra-turn-${monster.seat}`}>
+            EXTRA TURN
+          </span>
+        )}
       </header>
       <MonsterArt monsterId={monster.monsterId} />
       <p>
@@ -418,6 +477,27 @@ function MonsterBoard({ monster, acting, isYou = false }: MonsterBoardProps) {
       </p>
       <p>Victory Points {monster.vp}</p>
       <p>Energy {monster.energy}</p>
+      {counters.length > 0 && (
+        <ul className="tokens" aria-label="Tokens" data-testid={`tokens-${monster.seat}`}>
+          {counters.map((counter) => (
+            <li key={counter.key} data-token={counter.key}>
+              {counter.label} {counter.count}
+            </li>
+          ))}
+        </ul>
+      )}
+      {monster.mimic !== null && (
+        <p className="mimic" data-testid={`mimic-${monster.seat}`}>
+          Mimicking {cardName(monster.mimic.cardId)}{" "}
+          <span className="seat-number">from Seat {monster.mimic.seat + 1}</span>
+        </p>
+      )}
+      {extraTurn !== undefined && (
+        <p className="decision-note">
+          Extra turn queued
+          {extraTurn.dicePenalty > 0 ? ` (−${extraTurn.dicePenalty} dice)` : ""}.
+        </p>
+      )}
       {monster.eliminated && <p className="eliminated">Eliminated</p>}
       {monster.keeps.length === 0 ? (
         <p>No Keep cards</p>

@@ -418,9 +418,12 @@ export function assertInvariants(game: GameState, contentPack: ContentPack = pac
     }
   }
 
-  const current = game.monsters.find((monster) => monster.seat === game.turn.seat);
-  expect(current).toBeDefined();
-  expect(current?.eliminated).toBe(false);
+  // A crowned Game has no acting Monster; its `turn` is a frozen leftover.
+  if (game.result === null) {
+    const current = game.monsters.find((monster) => monster.seat === game.turn.seat);
+    expect(current).toBeDefined();
+    expect(current?.eliminated).toBe(false);
+  }
 
   expect(game.dice.length).toBeLessThanOrEqual(8);
   expect(game.rollsUsed).toBeGreaterThanOrEqual(0);

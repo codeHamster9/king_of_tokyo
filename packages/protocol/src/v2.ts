@@ -16,7 +16,7 @@ import {
  *
  * Redaction rules are unchanged from v1 (ADR-0019): the Snapshot is full,
  * `you` is the only personalized block, hidden card knowledge sits in
- * `you.private`, and deck order and tokens never appear.
+ * `you.private`, and deck order never appears.
  */
 
 export const PROTOCOL_VERSION = 2;
@@ -334,6 +334,25 @@ export const roomViewSchema = z.object({
 });
 export type RoomView = z.infer<typeof roomViewSchema>;
 
+/**
+ * The persistent counters a Monster carries (ADR-0026). They are public state:
+ * every Operator sees Poison, Shrink, and Smoke on the table. `mimic` is not a
+ * counter; a Monster's copied Keep is its own public field.
+ */
+export const monsterTokensSchema = z.object({
+  poison: z.number().int().nonnegative(),
+  shrink: z.number().int().nonnegative(),
+  smoke: z.number().int().nonnegative(),
+});
+export type MonsterTokens = z.infer<typeof monsterTokensSchema>;
+
+/** A copied Keep: the card id and the Seat whose Monster still owns it. */
+export const mimicStateSchema = z.object({
+  cardId: cardIdSchema,
+  seat: seatSchema,
+});
+export type MimicState = z.infer<typeof mimicStateSchema>;
+
 export const monsterViewSchema = z.object({
   seat: seatSchema,
   monsterId: monsterIdSchema,
@@ -343,9 +362,21 @@ export const monsterViewSchema = z.object({
   energy: z.number().int().nonnegative(),
   place: placeSchema,
   keeps: z.array(cardIdSchema),
+  /** Public persistent counters; zeros when the Monster has none. */
+  tokens: monsterTokensSchema,
+  /** The Keep a Mimic card duplicates, or `null`. */
+  mimic: mimicStateSchema.nullable(),
   eliminated: z.boolean(),
 });
 export type MonsterView = z.infer<typeof monsterViewSchema>;
+
+/** An extra turn queued for a Seat (Frenzy, Freeze Time). */
+export const extraTurnGrantSchema = z.object({
+  seat: seatSchema,
+  /** Dice thrown are reduced by this many (Freeze Time chains). */
+  dicePenalty: z.number().int().nonnegative(),
+});
+export type ExtraTurnGrant = z.infer<typeof extraTurnGrantSchema>;
 
 /**
  * v2.0 keeps v1's pause names: `awaitingYield` is the phase while Yield
@@ -357,7 +388,12 @@ export type GamePhase = z.infer<typeof gamePhaseSchema>;
 export const gameViewSchema = z.object({
   phase: gamePhaseSchema,
   firstSeat: seatSchema,
-  turn: z.object({ seat: seatSchema, number: z.number().int().positive() }),
+  turn: z.object({
+    seat: seatSchema,
+    number: z.number().int().positive(),
+    /** Freeze Time's reduction for this Turn; 0 for a normal Turn. */
+    dicePenalty: z.number().int().nonnegative(),
+  }),
   monsters: z.array(monsterViewSchema).max(MAX_SEATS),
   dice: z.array(faceSchema).max(8),
   /** The acting Seat's dice pool: 6 + Extra Head, capped at 8. */
@@ -368,6 +404,10 @@ export const gameViewSchema = z.object({
   throwsPerTurn: z.number().int().min(1),
   /** Every pending Decision, public and in no particular order. */
   decisions: z.array(decisionSchema),
+  /** Extra turns waiting for the current Turn to end, oldest first. */
+  extraTurns: z.array(extraTurnGrantSchema),
+  /** Seats protected from damage for the rest of this Turn (Wings). */
+  shields: z.array(seatSchema),
   shop: z.array(cardIdSchema.nullable()).length(3),
   /** Effective cost per slot for the acting Seat; null when sold out. */
   shopCosts: z.array(z.number().int().nonnegative().nullable()).length(3),
