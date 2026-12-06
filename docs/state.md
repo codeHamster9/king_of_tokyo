@@ -19,7 +19,7 @@ Wire shape and redaction rules are in `protocol.md`; this file is about who owns
 | Identity | `token → Operator`, `Operator → sockets` | mutable maps |
 | Policy | Decision deadlines (`decisionDeadlines`), Abandon deadline, `emptySince` | deadlines plus timers |
 
-The server speaks protocol v2 (`docs/protocol.md`); the web client still speaks v1 until `IDA-30`. Everything below about the write path is version-neutral.
+The server speaks protocol v2 (`docs/protocol.md`), and the web client speaks the same v2 wire since `IDA-30`. Everything below about the write path is version-neutral.
 
 The engine is pure: `step(game, command, pack, rng)` never mutates its input, never reads the clock, never touches a socket (ADR-0020). The Room is the thin shell around it. A legal Command swaps `room.game` for the returned Game, increments `room.version`, and reconciles timers.
 

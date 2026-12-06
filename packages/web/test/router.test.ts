@@ -9,7 +9,7 @@ const room = (overrides: Partial<RoomView> = {}): RoomView => ({
   phase: "lobby",
   hostSeat: 0,
   gameNumber: 0,
-  seats: [0, 1, 2, 3].map((seat) => ({
+  seats: [0, 1, 2, 3, 4, 5].map((seat) => ({
     seat,
     occupied: seat < 2,
     monsterId: seat < 2 ? "alienoid" : null,

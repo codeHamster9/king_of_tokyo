@@ -2,7 +2,7 @@ import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { BASE_V2 } from "@kot/content";
 import { createSeededRng } from "@kot/engine";
-import { v2 } from "@kot/protocol";
+import { PROTOCOL_VERSION } from "@kot/protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerHttpRoutes, registerSpa } from "./http.js";
 import { DEFAULT_MAX_ROOMS, type HubOptions, RoomHub } from "./hub.js";
@@ -57,7 +57,7 @@ export async function createServer(options: ServerOptions = {}): Promise<Fastify
     ok: true,
     service: "kot-server",
     contentPack: hub.contentPack.id,
-    protocolVersion: v2.PROTOCOL_VERSION,
+    protocolVersion: PROTOCOL_VERSION,
   }));
 
   registerHttpRoutes(app, hub, { cookieSecure, webRoot: options.webRoot });

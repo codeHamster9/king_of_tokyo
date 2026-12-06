@@ -304,6 +304,113 @@ h2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 1rem;
+  grid-area: boards;
+}
+
+/* Six-Seat layout: the own board is anchored, Tokyo sits beside it, and the
+   other Monsters fill a responsive grid below. */
+.table-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-areas:
+    "tokyo own"
+    "boards boards";
+  align-items: start;
+  gap: 1rem;
+}
+
+.own-board {
+  grid-area: own;
+  position: sticky;
+  top: 0.75rem;
+}
+
+.tokyo {
+  grid-area: tokyo;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+}
+
+@media (max-width: 780px) {
+  .table-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "own"
+      "tokyo"
+      "boards";
+  }
+
+  .own-board {
+    position: static;
+  }
+}
+
+.tokyo-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.tokyo-slot {
+  flex: 1 1 12rem;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.tokyo-slot.is-empty {
+  border-style: dashed;
+}
+
+.tokyo-slot h3 {
+  font-size: 0.95rem;
+  color: var(--accent-strong);
+}
+
+.tokyo-slot p {
+  font-size: 0.92rem;
+}
+
+.tokyo-slot .empty,
+.board .empty {
+  color: var(--muted);
+}
+
+.board.is-you {
+  border-color: var(--accent);
+}
+
+.board.is-eliminated {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+.board.is-eliminated img {
+  filter: grayscale(1);
+}
+
+.decision-badge {
+  background: var(--danger);
+  color: #fff;
+}
+
+.decision-clock,
+.decision-note,
+.decision-queue {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.decision-queue {
+  color: var(--accent-strong);
 }
 
 .board.is-acting {

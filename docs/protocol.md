@@ -2,7 +2,7 @@
 
 One WebSocket per Operator. The browser sends Commands and receives Snapshots; it never applies a Command locally (ADR-0009). Identity is the Room-scoped token cookie (ADR-0010), and the Room is addressed by its 6-character join code (ADR-0015).
 
-The sections below describe the **v1 wire**. The server speaks v2 (documented at the end of this file) since `IDA-29`; the v1 exports in `@kot/protocol` remain only so the web client keeps compiling until `IDA-30` moves it. No process speaks both versions at runtime.
+Most of this file still describes the **v1 wire**, kept as the rules and shapes v2 extends; the final section is the v2 wire. Since `IDA-30` only protocol v2 ships: `@kot/protocol` exports the v2 names directly, the server speaks v2, and the web client speaks v2. No process or package speaks both versions at runtime.
 
 ## Envelope
 
@@ -123,7 +123,7 @@ The dice the roller is *keeping* are not in the Snapshot. Selection is local UI 
 
 | From | Command | To | Notes |
 |---|---|---|---|
-| lobby | `startGame` | `awaitingRoll` | Host; 2–4 occupied Seats; all Ready |
+| lobby | `startGame` | `awaitingRoll` | Host; 2–6 occupied Seats; all Ready |
 | `awaitingRoll` | `roll` | `awaitingRoll` | up to 3 throws |
 | `awaitingRoll` | `commitRoll` | `awaitingYield` or `buying` | apply numbers, Energy, Hearts, Attack, Yield, entry |
 | `awaitingYield` | `answerPrompt` | `buying` | stay, or leave and let the attacker enter |
@@ -142,7 +142,7 @@ A crown — 20 VP at `endTurn`, or one living Monster at any moment — destroys
 - `claimMonster` — Seat free of that Monster; sets the claim and clears Ready.
 - `releaseMonster` — clears the claim and Ready.
 - `setReady` — `true` requires a claimed Monster.
-- `startGame` — Host only; 2–4 occupied Seats, every Operator Ready, every Seat claimed.
+- `startGame` — Host only; 2–6 occupied Seats, every Operator Ready, every Seat claimed.
 - `kick` — Host only; another occupied Seat; frees it and revokes the token.
 
 **Game**:
@@ -185,7 +185,7 @@ The handshake upgrades and then closes immediately with an application close cod
 | Code | Reason | Meaning |
 |---|---|---|
 | `4404` | `unknown_room` | no Room at that code, or it was destroyed |
-| `4409` | `room_full` | all four Seats are occupied |
+| `4409` | `room_full` | all six Seats are occupied |
 | `4410` | `game_in_progress` | a Game is running and the token is unknown |
 | `4403` | `token_revoked` | the Room revoked this token (kick or Abandon) |
 
@@ -208,20 +208,20 @@ A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 
 ## Protocol v2 (spoken by the server)
 
-`@kot/protocol` exports v2 as the `v2` namespace, plus named types (`SnapshotV2`, `CommandV2`, `Decision`, `DecisionResponse`, `PrivateView`). v2 shares `normalizeRoomCode` and the join close codes with v1. The server speaks v2; the web client still uses the v1 names above until `IDA-30`, and no process speaks both versions at runtime.
+`@kot/protocol` exports v2 directly: `Snapshot`, `Command`, `Decision`, `DecisionResponse`, `PrivateView`, and the matching schemas. `IDA-30` removed the v1 exports as a clean break; there is no `v2` namespace and no dual-version runtime. v2 keeps `normalizeRoomCode` and the join close codes.
 
 ### Envelope
 
 ```ts
-type CommandV2 = { expectedVersion: number } & (
+type Command = { expectedVersion: number } & (
   | /* the v1 Room and Game Commands, except the additions below */
   | { type: "buy"; slot: 0 | 1 | 2; energy?: number } // Battery Monster load
   | { type: "answerDecision"; decisionId: string; response: "stay" | "leave" }
 );
 
-type ServerMessageV2 =
-  | { type: "snapshot"; snapshot: SnapshotV2 }
-  | { type: "error"; code: ErrorCode; message: string; snapshot?: SnapshotV2 };
+type ServerMessage =
+  | { type: "snapshot"; snapshot: Snapshot }
+  | { type: "error"; code: ErrorCode; message: string; snapshot?: Snapshot };
 ```
 
 `expectedVersion` and `stale_version` work exactly as in v1: a mismatch returns the current Snapshot and mutates nothing, and every accepted Command or clock event bumps `version` and broadcasts a full, personalized Snapshot. `answerDecision` replaces `answerPrompt`; a Decision's `id` identifies which pause is being answered.
@@ -229,25 +229,25 @@ type ServerMessageV2 =
 ### Snapshot
 
 ```ts
-interface SnapshotV2 {
+interface Snapshot {
   version: number;
   serverTime: string;            // ISO 8601
   contentPack: "base-v2";
-  room: RoomViewV2;
-  game: GameViewV2 | null;
-  you: YouViewV2;
+  room: RoomView;
+  game: GameView | null;
+  you: YouView;
 }
 
-interface RoomViewV2 {
+interface RoomView {
   code: string;
   phase: "lobby" | "playing";
   hostSeat: number;
   gameNumber: number;
-  seats: RoomSeatV2[];           // exactly 6; empty slots have occupied=false
+  seats: RoomSeat[];           // exactly 6; empty slots have occupied=false
   lastResult: ResultView | null;
 }
 
-interface RoomSeatV2 {
+interface RoomSeat {
   seat: number;                  // 0..5
   occupied: boolean;
   monsterId: string | null;
@@ -255,7 +255,7 @@ interface RoomSeatV2 {
   connected: boolean;
 }
 
-interface GameViewV2 {
+interface GameView {
   phase: "awaitingRoll" | "awaitingYield" | "buying";
   firstSeat: number;
   turn: { seat: number; number: number };
@@ -271,7 +271,7 @@ interface GameViewV2 {
   discard: string[];
 }
 
-interface YouViewV2 {
+interface YouView {
   seat: number;
   isHost: boolean;
   isYourTurn: boolean;

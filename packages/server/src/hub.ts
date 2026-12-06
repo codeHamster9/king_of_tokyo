@@ -3,10 +3,12 @@ import { BASE_V2 } from "@kot/content";
 import type { ContentPack, Rng } from "@kot/engine";
 import {
   type CloseReason,
-  type CommandV2 as Command,
-  type ErrorCodeV2 as ErrorCode,
-  type SnapshotV2 as Snapshot,
-  v2,
+  type Command,
+  closeDetails,
+  commandSchema,
+  type ErrorCode,
+  normalizeRoomCode,
+  type Snapshot,
 } from "@kot/protocol";
 import { type ApplyContext, applyAbandon, applyCommand, applyDecisionTimeout } from "./commands.js";
 import {
@@ -128,7 +130,7 @@ export class RoomHub {
   }
 
   getRoom(rawCode: string): Room | undefined {
-    return this.rooms.get(v2.normalizeRoomCode(rawCode));
+    return this.rooms.get(normalizeRoomCode(rawCode));
   }
 
   /**
@@ -361,7 +363,7 @@ function parseFrame(raw: string): { ok: true; command: Command } | { ok: false; 
   } catch {
     return { ok: false, message: "frame is not JSON" };
   }
-  const parsed = v2.commandSchema.safeParse(data);
+  const parsed = commandSchema.safeParse(data);
   if (!parsed.success) {
     return { ok: false, message: "frame is not a valid Command" };
   }
@@ -390,7 +392,7 @@ function safeSend(socket: SocketLike, frame: string): void {
 }
 
 export function closeSocket(socket: SocketLike, reason: CloseReason): void {
-  const details = v2.closeDetails(reason);
+  const details = closeDetails(reason);
   try {
     socket.close(details.code, details.reason);
   } catch {

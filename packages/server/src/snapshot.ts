@@ -1,6 +1,15 @@
 import type { ContentPack, Decision as EngineDecision, GameState } from "@kot/engine";
 import { diceCount, effectiveCardCost, throwsPerTurn } from "@kot/engine";
-import { v2 } from "@kot/protocol";
+import {
+  CONTENT_PACK,
+  type GameView,
+  type MonsterView,
+  type ResultView,
+  type RoomView,
+  type Snapshot,
+  type Decision as WireDecision,
+  type YouView,
+} from "@kot/protocol";
 import type { Room } from "./rooms.js";
 import { seatIsConnected } from "./rooms.js";
 
@@ -26,21 +35,21 @@ export function buildSnapshot(
   viewerSeat: number,
   now: number,
   options: SnapshotOptions,
-): v2.Snapshot {
+): Snapshot {
   const game = isActiveGame(room.game) ? room.game : null;
   const serverTime = new Date(now).toISOString();
 
   return {
     version: room.version,
     serverTime,
-    contentPack: v2.CONTENT_PACK,
+    contentPack: CONTENT_PACK,
     room: buildRoomView(room),
     game: game === null ? null : buildGameView(game, room, serverTime, options),
     you: buildYouView(room, game, viewerSeat),
   };
 }
 
-function buildRoomView(room: Room): v2.RoomView {
+function buildRoomView(room: Room): RoomView {
   return {
     code: room.code,
     phase: room.phase,
@@ -57,7 +66,7 @@ function buildRoomView(room: Room): v2.RoomView {
   };
 }
 
-function buildResultView(result: NonNullable<Room["lastResult"]>): v2.ResultView {
+function buildResultView(result: NonNullable<Room["lastResult"]>): ResultView {
   return {
     winnerSeat: result.winnerSeat,
     standings: result.standings.map((standing) => ({
@@ -75,7 +84,7 @@ function buildGameView(
   room: Room,
   serverTime: string,
   options: SnapshotOptions,
-): v2.GameView {
+): GameView {
   const actingSeat = game.turn.seat;
   return {
     phase: game.phase,
@@ -98,7 +107,7 @@ function buildGameView(
   };
 }
 
-function buildDecisionView(decision: EngineDecision, room: Room, serverTime: string): v2.Decision {
+function buildDecisionView(decision: EngineDecision, room: Room, serverTime: string): WireDecision {
   return {
     id: decision.id,
     seat: decision.seat,
@@ -114,7 +123,7 @@ function buildDecisionView(decision: EngineDecision, room: Room, serverTime: str
   };
 }
 
-function buildMonsterView(monster: GameState["monsters"][number]): v2.MonsterView {
+function buildMonsterView(monster: GameState["monsters"][number]): MonsterView {
   return {
     seat: monster.seat,
     monsterId: monster.monsterId,
@@ -128,7 +137,7 @@ function buildMonsterView(monster: GameState["monsters"][number]): v2.MonsterVie
   };
 }
 
-function buildYouView(room: Room, game: GameState | null, viewerSeat: number): v2.YouView {
+function buildYouView(room: Room, game: GameState | null, viewerSeat: number): YouView {
   const decisions = game?.decisions ?? [];
   return {
     seat: viewerSeat,

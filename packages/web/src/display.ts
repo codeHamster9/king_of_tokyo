@@ -1,15 +1,15 @@
-import { BASE_V1 } from "@kot/content";
+import { BASE_V2 } from "@kot/content";
 import type { Face } from "@kot/protocol";
 
 /**
- * Display-only lookups into the `base-v1` Content pack: names, labels, and art.
+ * Display-only lookups into the `base-v2` Content pack: names, labels, and art.
  * Rules-derived numbers (Shop price, dice pool, throws) arrive in the Snapshot.
  */
-const monsters = new Map(BASE_V1.monsters.map((monster) => [monster.id, monster]));
-const cards = new Map(BASE_V1.cards.map((card) => [card.id, card]));
+const monsters = new Map(BASE_V2.monsters.map((monster) => [monster.id, monster]));
+const cards = new Map(BASE_V2.cards.map((card) => [card.id, card]));
 
-export type CardDefinition = (typeof BASE_V1.cards)[number];
-export type MonsterDefinition = (typeof BASE_V1.monsters)[number];
+export type CardDefinition = (typeof BASE_V2.cards)[number];
+export type MonsterDefinition = (typeof BASE_V2.monsters)[number];
 
 export function monsterById(id: string | null): MonsterDefinition | undefined {
   return id === null ? undefined : monsters.get(id);

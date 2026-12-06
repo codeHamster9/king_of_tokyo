@@ -1,6 +1,6 @@
 import { BASE_V2 } from "@kot/content";
 import { createGame, createSeededRng, type GameState } from "@kot/engine";
-import type { CommandV2 as Command } from "@kot/protocol";
+import type { Command } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
 import { applyCommand } from "../src/commands.js";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";

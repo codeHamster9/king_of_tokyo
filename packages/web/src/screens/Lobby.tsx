@@ -1,4 +1,4 @@
-import { BASE_V1 } from "@kot/content";
+import { BASE_V2 } from "@kot/content";
 import type { RoomSeat, RoomView, Snapshot } from "@kot/protocol";
 import { useState } from "react";
 import { monsterArtUrl, monsterById } from "../display";
@@ -14,7 +14,8 @@ export interface LobbyProps {
 /**
  * The lobby is read-only except for the controls on your own card and the
  * Host's bar. Every button is enabled from the Snapshot, never from a local
- * guess about what the server would accept.
+ * guess about what the server would accept. It always renders six Seat cards;
+ * an unoccupied Seat shows "Empty".
  */
 export function Lobby({ snapshot, disabled = false, onCommand }: LobbyProps) {
   const { room, you } = snapshot;
@@ -100,7 +101,13 @@ function SeatCard({ seat, seats, hostSeat, isYou, canKick, disabled, onCommand }
   const label = `Seat ${seat.seat + 1}${monster === undefined ? "" : `: ${monster.name}`}`;
 
   return (
-    <article className={`seat-card${isYou ? " is-you" : ""}`} aria-label={label}>
+    <article
+      className={`seat-card${isYou ? " is-you" : ""}${seat.occupied ? "" : " is-empty"}`}
+      aria-label={label}
+      data-seat={seat.seat}
+      data-testid={`seat-${seat.seat}`}
+      data-occupied={seat.occupied}
+    >
       <header>
         <h3>Seat {seat.seat + 1}</h3>
         {isYou && <span className="badge">You</span>}
@@ -134,7 +141,7 @@ function SeatCard({ seat, seats, hostSeat, isYou, canKick, disabled, onCommand }
             onChange={(event) => setPicked(event.target.value)}
           >
             <option value="">Select a Monster</option>
-            {BASE_V1.monsters.map((choice) => (
+            {BASE_V2.monsters.map((choice) => (
               <option
                 key={choice.id}
                 value={choice.id}
@@ -194,7 +201,7 @@ function monsterClaimedByOther(monsterId: string, ownSeat: number, seats: RoomSe
 export function startDisabledReason(room: RoomView): string | null {
   const occupied = room.seats.filter((seat) => seat.occupied);
   if (occupied.length < 2) {
-    return "At least 2 players are needed.";
+    return "A Game needs 2–6 players.";
   }
   if (occupied.some((seat) => seat.monsterId === null)) {
     return "Every player must pick a Monster.";

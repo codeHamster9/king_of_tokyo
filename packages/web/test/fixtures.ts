@@ -1,4 +1,5 @@
 import type {
+  Decision,
   Face,
   GameView,
   MonsterView,
@@ -28,6 +29,7 @@ export function makeSeat(seat: number, overrides: Partial<RoomSeat> = {}): RoomS
   };
 }
 
+/** Six Seats, the first two occupied by default (docs/protocol.md v2). */
 export function makeRoom(overrides: Partial<RoomView> = {}): RoomView {
   return {
     code: "ABC123",
@@ -39,6 +41,8 @@ export function makeRoom(overrides: Partial<RoomView> = {}): RoomView {
       makeSeat(1, { occupied: true, monsterId: "cyber-bunny", connected: true }),
       makeSeat(2),
       makeSeat(3),
+      makeSeat(4),
+      makeSeat(5),
     ],
     lastResult: null,
     ...overrides,
@@ -70,7 +74,7 @@ export function makeGame(overrides: Partial<GameView> = {}): GameView {
     diceCount: 6,
     rollsUsed: 0,
     throwsPerTurn: 3,
-    prompt: null,
+    decisions: [],
     shop: ["card.alien-metabolism", "card.armor-plating", "card.heal"],
     shopCosts: [3, 4, 3],
     deckCount: 19,
@@ -90,16 +94,30 @@ export function makeSnapshot({
   return {
     version,
     serverTime,
-    contentPack: "base-v1",
+    contentPack: "base-v2",
     room: view,
     game: game === null ? null : { ...makeGame(), ...game },
     you: {
       seat: 0,
       isHost: true,
       isYourTurn: false,
-      canAnswerPrompt: false,
+      canAnswerDecision: false,
+      private: { peekedCardIds: [] },
       ...you,
     },
+  };
+}
+
+export function makeDecision(
+  overrides: Partial<Decision> & Pick<Decision, "id"> = { id: "decision-1" },
+): Decision {
+  return {
+    seat: 0,
+    kind: "yield",
+    deadline: "2026-01-01T00:00:30.000Z",
+    payload: { attack: 3, wounds: 2, place: "city" },
+    responses: ["stay", "leave"],
+    ...overrides,
   };
 }
 

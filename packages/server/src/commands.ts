@@ -1,6 +1,6 @@
 import type { ContentPack, Command as EngineCommand, GameSeat, GameState, Rng } from "@kot/engine";
 import { createGame, eliminateMonster, step } from "@kot/engine";
-import type { CommandV2 as Command, ErrorCodeV2 as ErrorCode } from "@kot/protocol";
+import type { Command, ErrorCode } from "@kot/protocol";
 import type { Room, SocketLike } from "./rooms.js";
 import { clearSeat, occupiedSeats, passHostClockwise, seatIsConnected } from "./rooms.js";
 
