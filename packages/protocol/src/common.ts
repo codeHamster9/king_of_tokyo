@@ -39,7 +39,7 @@ export const isoDateTimeSchema = z.iso.datetime();
 
 /**
  * Join failures reject the WebSocket, not a Command. The close frames carry
- * these codes so the browser can show the reason from `v1-screens.md`. v1 and
+ * these codes so the browser can show the reason from `v2-screens.md`. v1 and
  * v2 share them (docs/protocol.md § Errors).
  */
 export const CLOSE_CODES = {

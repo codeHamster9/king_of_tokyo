@@ -479,10 +479,13 @@ export function assertInvariants(game: GameState, contentPack: ContentPack = pac
   }
 
   const living = game.monsters.filter((monster) => !monster.eliminated);
-  if (living.length <= 4) {
+  const decisions = game.decisions ?? [];
+  // A Bay defender wounded before the table shrank answers in the Bay; the
+  // closer runs after that Yield set, before entry (ADR-0025).
+  const bayYieldPending = decisions.some((decision) => decision.place === "bay");
+  if (living.length <= 4 && !bayYieldPending) {
     expect(living.every((monster) => monster.place !== "bay")).toBe(true);
   }
-  const decisions = game.decisions ?? [];
   if (decisions.length > 0) {
     expect(game.phase).toBe("awaitingYield");
     expect(game.prompt?.id).toBe(decisions[0]?.id);

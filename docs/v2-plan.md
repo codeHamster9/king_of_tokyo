@@ -3,6 +3,8 @@
 Status: **frozen** 2026-12-06. Implementation tracked in the Linear project
 **King of Tokyo — v2** (`P-IDA-3`), milestones `v2.0` and `v2.1`.
 v1 remains the shipped baseline on `v1-online`; v2 is a separate effort.
+The v1 screen/control spec stays in `docs/v1-screens.md`; the six-Seat v2 spec
+(decision queue, Bay, peeks, tokens, activated cards) is `docs/v2-screens.md`.
 
 ## Goal
 

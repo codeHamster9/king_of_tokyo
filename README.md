@@ -6,7 +6,7 @@ Design docs are the source of truth:
 
 - `GLOSSARY.md`
 - `docs/adr/0001–0021`
-- `docs/v1-cards.md`, `docs/v1-monsters.md`, `docs/v1-screens.md`
+- `docs/v1-cards.md`, `docs/v1-monsters.md`, `docs/v1-screens.md` (v1 baseline), `docs/v2-screens.md`
 - `docs/protocol.md`, `docs/state.md`, `docs/stack.md`, `docs/testing.md`
 
 ## Commands

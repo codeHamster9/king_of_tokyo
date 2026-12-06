@@ -166,6 +166,24 @@ describe("Tokyo City and Bay", () => {
     }
   });
 
+  it("hides the Bay once only four Monsters are alive", () => {
+    const monsters = monstersFor(6).map((monster, index) =>
+      index >= 4 ? { ...monster, eliminated: true, life: 0 } : monster,
+    );
+    renderTable(
+      makeSnapshot({
+        room: { phase: "playing" },
+        game: { monsters },
+      }),
+    );
+
+    expect(screen.getByTestId("tokyo-city")).toBeTruthy();
+    expect(screen.queryByTestId("tokyo-bay")).toBeNull();
+    expect(
+      screen.getByTestId("tokyo-region").querySelectorAll("[data-testid^='tokyo-']"),
+    ).toHaveLength(1);
+  });
+
   it("renders an empty Bay slot when no Monster holds it", () => {
     renderTable(
       makeSnapshot({
@@ -710,6 +728,160 @@ describe("v2.1 optional decisions", () => {
     expect(sent).toEqual([
       { type: "answerDecision", decisionId: "extra-accept", response: "accept" },
     ]);
+  });
+});
+
+describe("activated Keeps", () => {
+  it("collects a target and amount for Healing Ray", () => {
+    const { sent } = renderTable(
+      makeSnapshot({
+        room: { phase: "playing", gameNumber: 1 },
+        game: {
+          phase: "buying",
+          monsters: [
+            makeMonster(0, { keeps: ["card.healing-ray"], energy: 10 }),
+            makeMonster(1, { monsterId: "cyber-bunny", life: 6 }),
+          ],
+        },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Healing Ray target"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Healing Ray amount"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activate Healing Ray" }));
+
+    expect(sent).toEqual([
+      { type: "activate", cardId: "card.healing-ray", targetSeat: 1, amount: 3 },
+    ]);
+  });
+
+  it("collects a die and, when allowed, the new face", () => {
+    const { sent } = renderTable(
+      makeSnapshot({
+        room: { phase: "playing", gameNumber: 1 },
+        game: {
+          phase: "awaitingRoll",
+          dice: [...dice],
+          monsters: [
+            makeMonster(0, {
+              keeps: ["card.herd-culler", "card.plot-twist"],
+              energy: 5,
+            }),
+            makeMonster(1, { monsterId: "cyber-bunny" }),
+          ],
+        },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Herd Culler die"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activate Herd Culler" }));
+    fireEvent.change(screen.getByLabelText("Plot Twist die"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Plot Twist face"), { target: { value: "energy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activate Plot Twist" }));
+
+    expect(sent).toEqual([
+      { type: "activate", cardId: "card.herd-culler", dieIndex: 2 },
+      { type: "activate", cardId: "card.plot-twist", dieIndex: 3, face: "energy" },
+    ]);
+  });
+
+  it("lets Made in a Lab peek, and buy when the box is checked", () => {
+    const { sent } = renderTable(
+      makeSnapshot({
+        room: { phase: "playing", gameNumber: 1 },
+        game: {
+          phase: "buying",
+          monsters: [
+            makeMonster(0, { keeps: ["card.made-in-a-lab"], energy: 5 }),
+            makeMonster(1, { monsterId: "cyber-bunny" }),
+          ],
+        },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Activate Made in a Lab" }));
+    fireEvent.click(screen.getByLabelText("Made in a Lab buy"));
+    fireEvent.click(screen.getByRole("button", { name: "Activate Made in a Lab" }));
+
+    expect(sent).toEqual([
+      { type: "activate", cardId: "card.made-in-a-lab", buy: false },
+      { type: "activate", cardId: "card.made-in-a-lab", buy: true },
+    ]);
+  });
+
+  it("collects the owner and Keep for Parasitic Tentacles", () => {
+    const { sent } = renderTable(
+      makeSnapshot({
+        room: { phase: "playing", gameNumber: 1 },
+        game: {
+          phase: "buying",
+          monsters: [
+            makeMonster(0, { keeps: ["card.parasitic-tentacles"], energy: 5 }),
+            makeMonster(1, { monsterId: "cyber-bunny", keeps: ["card.armor-plating"] }),
+          ],
+        },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Parasitic Tentacles target"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Parasitic Tentacles keep"), {
+      target: { value: "card.armor-plating" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Activate Parasitic Tentacles" }));
+
+    expect(sent).toEqual([
+      {
+        type: "activate",
+        cardId: "card.parasitic-tentacles",
+        targetSeat: 1,
+        keepCardId: "card.armor-plating",
+      },
+    ]);
+  });
+
+  it("renders a no-payload anyTime activation such as Wings only on your Turn", () => {
+    const base = {
+      room: { phase: "playing" as const, gameNumber: 1 },
+      game: {
+        phase: "awaitingRoll" as const,
+        monsters: [
+          makeMonster(0, { keeps: ["card.wings"], energy: 5 }),
+          makeMonster(1, { monsterId: "cyber-bunny" }),
+        ],
+      },
+    };
+    const { sent } = renderTable(makeSnapshot({ ...base, you: { isYourTurn: true } }));
+    fireEvent.click(screen.getByRole("button", { name: "Activate Wings" }));
+    expect(sent).toEqual([{ type: "activate", cardId: "card.wings" }]);
+
+    cleanup();
+
+    renderTable(makeSnapshot({ ...base, you: { isYourTurn: false } }));
+    expect(screen.queryByTestId("activations")).toBeNull();
+  });
+
+  it("keeps a buying-only activation hidden outside the buy step", () => {
+    renderTable(
+      makeSnapshot({
+        room: { phase: "playing", gameNumber: 1 },
+        game: {
+          phase: "awaitingRoll",
+          monsters: [
+            makeMonster(0, { keeps: ["card.made-in-a-lab"], energy: 5 }),
+            makeMonster(1, { monsterId: "cyber-bunny" }),
+          ],
+        },
+        you: { isYourTurn: true },
+      }),
+    );
+
+    expect(screen.queryByRole("button", { name: "Activate Made in a Lab" })).toBeNull();
   });
 });
 

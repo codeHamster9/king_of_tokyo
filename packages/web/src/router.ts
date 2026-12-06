@@ -1,6 +1,6 @@
 import type { RoomView } from "@kot/protocol";
 
-/** The three literal screens under a Room, from `docs/v1-screens.md`. */
+/** The three literal screens under a Room, from `docs/v2-screens.md`. */
 export type RoomScreen = "lobby" | "table" | "result";
 
 export type ParsedRoute =

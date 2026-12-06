@@ -46,6 +46,11 @@ export function decisionsForOthers(decisions: readonly Decision[], seat: number)
 /**
  * Jets defers the Wound until its owner answers, so a defender holding it sees
  * the conditional copy: leaving waives the Wound, staying takes it.
+ *
+ * The id is a display-only lookup, exactly like card names and art: the engine
+ * owns the `noYieldDamage` rule and the Snapshot already carries the payload
+ * (`wounds`). No legality or scoring decision reads this fact, so it does not
+ * need its own wire field.
  */
 export function hasJets(keeps: readonly string[]): boolean {
   return keeps.includes("card.jets");

@@ -27,7 +27,7 @@ export function EdgeNotice({ title, message }: EdgeNoticeProps) {
   );
 }
 
-/** Handshake rejections shown on the join screen (v1-screens.md § Edge screens). */
+/** Handshake rejections shown on the join screen (v2-screens.md § Edge screens). */
 export function joinErrorCopy(reason: CloseReason): string {
   switch (reason) {
     case "unknown_room":

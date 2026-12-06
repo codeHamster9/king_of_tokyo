@@ -2,8 +2,9 @@ import { BASE_V2 } from "@kot/content";
 import { createGame, createSeededRng, type GameState } from "@kot/engine";
 import type { Command } from "@kot/protocol";
 import { describe, expect, it } from "vitest";
-import { applyCommand, applyDecisionTimeout } from "../src/commands.js";
+import { applyAbandon, applyCommand, applyDecisionTimeout } from "../src/commands.js";
 import { createEmptySeat, createRoom, type Room } from "../src/rooms.js";
+import { buildSnapshot } from "../src/snapshot.js";
 
 const MONSTER_IDS = [
   "alienoid",
@@ -361,6 +362,181 @@ describe("Decisions", () => {
 
     expect(applyDecisionTimeout(room, "extra-1-0-0", context())).toBe(false);
     expect(room.version).toBe(5);
+  });
+});
+
+describe("activated cards", () => {
+  function withMonsters(
+    game: GameState,
+    patches: readonly { seat: number; patch: Record<string, unknown> }[],
+  ): GameState {
+    return {
+      ...game,
+      monsters: game.monsters.map((monster) => {
+        const found = patches.find((candidate) => candidate.seat === monster.seat);
+        return found === undefined ? monster : { ...monster, ...found.patch };
+      }),
+    };
+  }
+
+  it("heals another Monster with the target and amount on the wire", () => {
+    const base = gameWith({ phase: "buying" });
+    const game = withMonsters(base, [
+      { seat: 0, patch: { keeps: ["card.healing-ray"], energy: 0 } },
+      { seat: 1, patch: { life: 8, energy: 3 } },
+    ]);
+    const room = playingRoom(game);
+
+    const result = apply(room, 0, {
+      type: "activate",
+      cardId: "card.healing-ray",
+      targetSeat: 1,
+      amount: 2,
+      expectedVersion: room.version,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(room.version).toBe(5);
+    const target = room.game?.monsters.find((monster) => monster.seat === 1);
+    expect(target?.life).toBe(10);
+    // The target paid the last 3 Energy it had.
+    expect(target?.energy).toBe(0);
+    expect(room.game?.monsters.find((monster) => monster.seat === 0)?.energy).toBe(3);
+  });
+
+  it("peeks with Made in a Lab and shows the card only to its owner", () => {
+    const base = gameWith({ phase: "buying" });
+    const game = withMonsters(base, [
+      { seat: 0, patch: { keeps: ["card.made-in-a-lab"], energy: 5 } },
+    ]);
+    const room = playingRoom({
+      ...game,
+      shop: [null, null, null],
+      deck: ["card.armor-plating", "card.heal"],
+    });
+
+    const result = apply(room, 0, {
+      type: "activate",
+      cardId: "card.made-in-a-lab",
+      expectedVersion: room.version,
+    });
+
+    expect(result.ok).toBe(true);
+    const owner = buildSnapshot(room, 0, 0, { pack: BASE_V2 });
+    const other = buildSnapshot(room, 1, 0, { pack: BASE_V2 });
+    expect(owner.you.private.peekedCardIds).toEqual(["card.armor-plating"]);
+    expect(other.you.private.peekedCardIds).toEqual([]);
+    expect(JSON.stringify(other.game)).not.toContain("card.armor-plating");
+  });
+
+  it("changes a die with Herd Culler and buys a Keep with Parasitic Tentacles", () => {
+    const base = gameWith({
+      phase: "awaitingRoll",
+      rollsUsed: 1,
+      dice: ["heart", "1", "1", "1", "1", "1"],
+    });
+    const dieGame = withMonsters(base, [{ seat: 0, patch: { keeps: ["card.herd-culler"] } }]);
+    const dieRoom = playingRoom(dieGame);
+
+    const changed = apply(dieRoom, 0, {
+      type: "activate",
+      cardId: "card.herd-culler",
+      dieIndex: 0,
+      expectedVersion: dieRoom.version,
+    });
+    expect(changed.ok).toBe(true);
+    expect(dieRoom.game?.dice[0]).toBe("1");
+
+    const buyBase = gameWith({ phase: "buying" });
+    const buyGame = withMonsters(buyBase, [
+      { seat: 0, patch: { keeps: ["card.parasitic-tentacles"], energy: 4 } },
+      { seat: 1, patch: { keeps: ["card.armor-plating"], energy: 0 } },
+    ]);
+    const buyRoom = playingRoom(buyGame);
+    const bought = apply(buyRoom, 0, {
+      type: "activate",
+      cardId: "card.parasitic-tentacles",
+      targetSeat: 1,
+      keepCardId: "card.armor-plating",
+      expectedVersion: buyRoom.version,
+    });
+
+    expect(bought.ok).toBe(true);
+    expect(buyRoom.game?.monsters.find((monster) => monster.seat === 0)?.keeps).toContain(
+      "card.armor-plating",
+    );
+    expect(buyRoom.game?.monsters.find((monster) => monster.seat === 1)?.energy).toBe(4);
+  });
+
+  it("rejects an activation on another Seat's Turn, an unowned card, or too little Energy", () => {
+    const base = gameWith({ phase: "buying" });
+    const game = withMonsters(base, [{ seat: 0, patch: { keeps: ["card.wings"], energy: 1 } }]);
+    const room = playingRoom(game);
+
+    expect(
+      apply(room, 1, {
+        type: "activate",
+        cardId: "card.wings",
+        expectedVersion: room.version,
+      }),
+    ).toMatchObject({ ok: false, code: "not_your_turn" });
+    expect(
+      apply(room, 0, {
+        type: "activate",
+        cardId: "card.rapid-healing",
+        expectedVersion: room.version,
+      }),
+    ).toMatchObject({ ok: false, code: "illegal_phase" });
+    expect(
+      apply(room, 0, {
+        type: "activate",
+        cardId: "card.wings",
+        expectedVersion: room.version,
+      }),
+    ).toMatchObject({ ok: false, code: "illegal_purchase" });
+    expect(room.version).toBe(4);
+  });
+
+  it("plays a payment activation (Wings) that shields the owner for the Turn", () => {
+    const base = gameWith({ phase: "buying" });
+    const game = withMonsters(base, [{ seat: 0, patch: { keeps: ["card.wings"], energy: 5 } }]);
+    const room = playingRoom(game);
+
+    const result = apply(room, 0, {
+      type: "activate",
+      cardId: "card.wings",
+      expectedVersion: room.version,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(room.game?.shields).toEqual([0]);
+    expect(room.game?.monsters.find((monster) => monster.seat === 0)?.energy).toBe(3);
+  });
+});
+
+describe("Abandon", () => {
+  it("runs the new Turn's start-of-turn work with the injected pack", () => {
+    const base = gameWith({ phase: "awaitingRoll" }, 3);
+    const game: GameState = {
+      ...base,
+      monsters: base.monsters.map((monster) => {
+        if (monster.seat === 1) {
+          return { ...monster, place: "city" as const, keeps: ["card.acid-attack"] };
+        }
+        return monster;
+      }),
+    };
+    const room = playingRoom(game);
+    const third = createEmptySeat();
+    third.token = "tok_three";
+    third.monsterId = "gigazaur";
+    room.seats[2] = third;
+
+    expect(applyAbandon(room, 0, "tok_host", context())).toBe(true);
+
+    expect(room.game?.turn.seat).toBe(1);
+    expect(room.game?.monsters.find((monster) => monster.seat === 1)?.vp).toBe(2);
+    expect(room.game?.monsters.find((monster) => monster.seat === 2)?.life).toBe(9);
   });
 });
 

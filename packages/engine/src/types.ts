@@ -264,7 +264,11 @@ export interface EnergyBankState {
   readonly perTurn: number;
 }
 
-/** One card looked at but not moved; the server redacts it (IDA-34). */
+/**
+ * One card looked at but not moved; the server redacts it (IDA-34). Peeks are
+ * one card per activation (`peekDeck` count 1), so a single slot is the rule,
+ * not a lossy list: the wire's `you.private.peekedCardIds` wraps this one id.
+ */
 export interface PeekState {
   readonly seat: number;
   readonly cardId: string;

@@ -41,7 +41,7 @@ describe("parsePath", () => {
   });
 });
 
-describe("redirect matrix from docs/v1-screens.md", () => {
+describe("redirect matrix from docs/v2-screens.md", () => {
   const cases: Array<{
     path: string;
     view: "bare" | "lobby" | "table" | "result";

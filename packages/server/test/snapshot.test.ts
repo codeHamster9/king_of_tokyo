@@ -99,6 +99,16 @@ describe("snapshot projection v2", () => {
     expect(snapshot.room.seats).toHaveLength(6);
   });
 
+  it("carries the Game's own content pack id rather than a constant", () => {
+    const room = roomWithGame();
+    room.game = { ...room.game, contentPack: "fixture-v1" } as GameState;
+
+    const snapshot = buildSnapshot(room, 0, NOW, options());
+
+    expect(snapshot.contentPack).toBe("fixture-v1");
+    expect(snapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
   it("always parses against the v2 Snapshot schema", () => {
     const playing = buildSnapshot(roomWithGame(), 0, NOW, options());
     const lobby = buildSnapshot(createRoom("ABC123", SECRET_TOKEN, NOW), 0, NOW, options());

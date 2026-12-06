@@ -1,7 +1,44 @@
 import { describe, expect, it } from "vitest";
-import type { GameState } from "../src/index.js";
+import type { ContentPack, GameState, PendingDecision } from "../src/index.js";
 import { eliminateMonster } from "../src/index.js";
-import { monster, newGame, pack, withMonster } from "./helpers.js";
+import { monster, newGame, pack, scriptedRng, withMonster } from "./helpers.js";
+
+/** Adds start-of-turn Acid Attack to the fixture so Abandon can fire it. */
+const triggerPack: ContentPack = {
+  ...pack,
+  cards: [
+    ...pack.cards,
+    {
+      id: "fixture.acid-attack",
+      name: "Acid Attack",
+      cost: 1,
+      kind: "keep",
+      effects: [
+        {
+          type: "trigger",
+          on: "startOfTurn",
+          effects: [{ type: "damageAttackable", amount: 1 }],
+        },
+      ],
+    },
+  ],
+};
+
+const otherSeatChoice: PendingDecision = {
+  id: "choice-1-1-0",
+  seat: 1,
+  kind: "choice",
+  payload: {
+    event: "startOfTurn",
+    cardId: "fixture.acid-attack",
+    triggerIndex: 0,
+    source: 1,
+    choice: "confirm",
+    options: [],
+  },
+  responses: ["accept", "pass"],
+  default: "pass",
+};
 
 function prompted(game: GameState, seat: number): GameState {
   return {
@@ -54,6 +91,32 @@ describe("eliminateMonster (policy Abandon)", () => {
     expect(next.prompt).toBeNull();
     expect(next.phase).toBe("buying");
     expect(next.turn.seat).toBe(0);
+  });
+
+  it("runs the new Turn's start-of-turn work when the active Seat abandons", () => {
+    const game = withMonster(newGame(3), 1, {
+      place: "city",
+      keeps: ["fixture.acid-attack"],
+    });
+    expect(game.turn.seat).toBe(0);
+
+    const next = eliminateMonster(game, 0, triggerPack, scriptedRng());
+
+    expect(next.turn).toEqual({ seat: 1, number: 2 });
+    // Tokyo VP and Acid Attack both ran for Seat 1; the attack hit Outside.
+    expect(monster(next, 1).vp).toBe(2);
+    expect(monster(next, 2).life).toBe(9);
+  });
+
+  it("keeps another Seat's pending Decisions when the active Seat abandons", () => {
+    const game = withMonster(newGame(3), 0, { keeps: [] });
+    const queued: GameState = { ...game, pendingDecisions: [otherSeatChoice] };
+
+    const next = eliminateMonster(queued, 0, triggerPack, scriptedRng());
+
+    expect(next.turn.seat).toBe(1);
+    expect(next.pendingDecisions).toEqual([otherSeatChoice]);
+    expect(next.phase).toBe("awaitingYield");
   });
 
   it("crowns the last standing Monster immediately", () => {
