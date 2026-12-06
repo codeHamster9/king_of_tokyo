@@ -211,6 +211,9 @@ function validateCard(card: CardDefinition, seen: Set<string>): void {
   if (!Array.isArray(card.effects)) {
     throw new Error(`Card "${card.id}" must have an effects array`);
   }
+  if (card.effects.length === 0) {
+    throw new Error(`Card "${card.id}" has no implementation: its effects list is empty`);
+  }
   for (const effect of card.effects) {
     validateEffect(card.id, effect);
   }
@@ -245,7 +248,6 @@ function validateEffect(cardId: string, effect: CardEffect): void {
     case "attacksHitAll":
     case "noYieldDamage":
     case "damageRollHearts":
-    case "rerollOtherDie":
     case "refundKeep":
     case "takeTokyo":
     case "forceYield":
@@ -281,6 +283,11 @@ function validateEffect(cardId: string, effect: CardEffect): void {
       }
       if (effect.cost !== undefined) {
         validateCost(cardId, effect.cost);
+      }
+      return;
+    case "rerollOtherDie":
+      if (effect.discardOn !== undefined) {
+        validateFace(cardId, effect.discardOn);
       }
       return;
     case "changeDie":
