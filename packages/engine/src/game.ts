@@ -810,6 +810,15 @@ function resolveYields(game: GameState): GameState {
   ) {
     next = grantEntry(next, attacker.seat, target);
   }
+
+  // 5–6 players: an Outside attacker that took no vacated Place still enters
+  // Tokyo when a Place is free — City first, then the Bay. This is the
+  // rulebook's "if Tokyo City is occupied, but Tokyo Bay is empty, you must
+  // enter Tokyo Bay"; without it the Bay could never fill by legal play.
+  const unplaced = monsterAt(next, attacker.seat);
+  if (unplaced.place === "outside" && !unplaced.eliminated) {
+    next = enterTokyo(next, unplaced.seat);
+  }
   return {
     ...next,
     phase: "buying",
