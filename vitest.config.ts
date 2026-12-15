@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { aliases } from "./tools/aliases";
+import { aliases } from "./tools/aliases.ts";
 
 export default defineConfig({
   resolve: {

@@ -49,7 +49,7 @@ The in-Game competitor: figure, board, Life Points, Victory Points, Energy, and 
 _Avoid_: character, player (a person sitting at the table is not the Monster)
 
 **Duel**:
-A Game with exactly two Monsters. Entering Tokyo grants 1 Energy instead of 1 Victory Point; starting a turn in Tokyo grants 1 Victory Point instead of 2.
+A Game with exactly two Monsters. Entering Tokyo grants 1 Energy instead of 1 Victory Point; starting a turn in Tokyo grants 1 Energy instead of 2 Victory Points.
 _Avoid_: 2-player variant (that is the rulebook’s heading, not our term)
 
 **Place**:
@@ -69,7 +69,7 @@ A Monster at 0 Life Points, out of the Game; it takes no further Turns and its K
 _Avoid_: dead, knocked out, out (unqualified)
 
 **Victory Points**:
-A Monster’s score. Setup is 0. Reaching 20 at end of turn wins, unless that Monster is also at 0 Life Points that turn (eliminated, not winner).
+A Monster’s score. Setup is 0. Numbered dice score only as sets of three or more: a triple of 1, 2, or 3 is worth that many points (three 3s are 3, not 9), and each extra matching die adds 1. Reaching 20 at end of turn wins, unless that Monster is also at 0 Life Points that turn (eliminated, not winner).
 _Avoid_: VP, stars, points (unqualified)
 
 **Energy**:

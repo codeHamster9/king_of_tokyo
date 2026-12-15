@@ -30,7 +30,8 @@ type Message =
 
 ```ts
 type Face = "1" | "2" | "3" | "heart" | "energy" | "smash";
-type Place = "outside" | "city";
+// Bay is modeled by ADR-0006; v1 Games never place a Monster there.
+type Place = "outside" | "city" | "bay";
 
 interface Snapshot {
   version: number;
@@ -42,7 +43,7 @@ interface Snapshot {
 }
 
 interface RoomView {
-  code: string;                  // 6-char Crockford base32
+  code: string;                  // 6-char Crockford base32; I/L read as 1, O as 0
   phase: "lobby" | "playing";
   hostSeat: number;
   gameNumber: number;            // 0 before the first Game
@@ -74,10 +75,13 @@ interface GameView {
   firstSeat: number;
   turn: { seat: number; number: number };
   monsters: MonsterView[];       // by seat, clockwise; eliminated Monsters stay
-  dice: Face[];                  // empty before the first roll, then 6 + Extra Head dice
-  rollsUsed: 0 | 1 | 2 | 3;
+  dice: Face[];                  // empty before the first roll, then one per die
+  diceCount: number;             // acting Seat's pool: 6 + Extra Head, capped at 8
+  rollsUsed: 0 | 1 | 2 | 3 | 4;  // Giant Brain grants a fourth throw
+  throwsPerTurn: number;         // acting Seat's maximum: 3 + Giant Brain
   prompt: PromptView | null;     // v1 has at most one, for Yield
   shop: (string | null)[];       // three card ids; null when the deck is empty
+  shopCosts: (number | null)[];  // effective cost per slot for the acting Seat; null when sold out
   deckCount: number;             // never the deck order
   discard: string[];             // card ids, public and in discard order
 }
@@ -98,7 +102,9 @@ interface PromptView {
   id: string;
   seat: number;                  // the Operator who must answer
   kind: "yield";
-  deadline: string;              // ISO 8601, 30 seconds after issue
+  deadline: string;              // ISO 8601, the server's absolute deadline
+  attack: number;                // raw Smash/Attack size that caused the Wound
+  wounds: number;                // Life the defender actually lost
 }
 
 interface YouView {
@@ -151,21 +157,37 @@ A purchase that eliminates the buyer ends their turn; a purchase or Attack that 
 ## Redaction
 
 - Deck order never leaves the server; only `deckCount`.
-- Shop, discard, Keep cards, every Monster stat, and the pending prompt are public.
+- Shop, effective Shop costs, discard, Keep cards, every Monster stat, and the pending prompt are public.
+- Dice pool, throws per Turn, and Shop costs are derived by the server for the acting Seat; the browser never recomputes them.
 - Tokens never appear in a Snapshot.
 - `you` is the only per-Operator block; everything else is identical for every recipient.
 
 ## Room creation
 
+Codes are Crockford base32: case-insensitive, and `I`/`L` normalize to `1` and `O` to `0` on every join path (`normalizeRoomCode` in `@kot/protocol`).
+
 `POST /rooms` creates a Room, sets the Room-scoped token cookie, and returns `201 { "code": "ABC123" }`. The creator is Host and occupies the first free Seat. Creation is HTTP, not a Command: no `expectedVersion`, no Snapshot.
 
 If the process already holds `MAX_ROOMS` (default 200), creation fails with `503 room_capacity` and creates neither a Room nor a token, so the browser can retry later without cleaning up. A generated code that collides with a live Room is regenerated; a few collisions in a row are also `503 room_capacity` rather than an unbounded retry loop.
+
+A non-Host joining an existing Room opens the socket without a cookie: the first successful handshake mints a Room-scoped token, takes the first free Seat, and returns `Set-Cookie` on the 101 response. An existing token reconnects to its Seat. A token revoked by `kick` is rejected rather than minting a second Seat for the same browser.
 
 ## Errors
 
 `stale_version`, `not_seated`, `not_host`, `illegal_phase`, `not_your_turn`, `illegal_roll`, `illegal_purchase`, `unknown_prompt`, `seat_taken`, `unknown_command`.
 
 Join-time failures — Room full, Game already running, unknown code — reject the WebSocket handshake, not a Command. Room-creation failures are HTTP status codes; `room_capacity` is never sent as a Command error.
+
+The handshake upgrades and then closes immediately with an application close code, so the browser can read the reason from its `close` event:
+
+| Code | Reason | Meaning |
+|---|---|---|
+| `4404` | `unknown_room` | no Room at that code, or it was destroyed |
+| `4409` | `room_full` | all four Seats are occupied |
+| `4410` | `game_in_progress` | a Game is running and the token is unknown |
+| `4403` | `token_revoked` | the Room revoked this token (kick or Abandon) |
+
+A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 
 ## Server-only state
 

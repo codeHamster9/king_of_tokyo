@@ -60,7 +60,7 @@ Three regions, all read-only except the action bar:
 
 A modal, not an inline banner, and only for the defender:
 
-- Shows the Attack that caused it, the Wounds taken, and the Life remaining.
+- Shows the Attack that caused it, the Wounds taken, and the Life remaining, all from `prompt.attack`, `prompt.wounds`, and the Monster view.
 - **Stay** and **Leave** buttons; **Leave** names the consequence (“you leave Tokyo; the attacker enters”).
 - Countdown in whole seconds from `prompt.deadline`, using the `serverTime` offset; at zero the modal closes on the next Snapshot (the server has already applied Stay).
 - Everyone else sees a non-blocking banner: “<Monster> is deciding whether to leave Tokyo”, with the same countdown. They get no buttons.
@@ -103,5 +103,5 @@ Reroll is disabled with no dice selected; Commit is disabled before the first th
 ## Rules the UI never breaks
 
 - It never applies a Command locally, never advances the phase, and never computes damage, VP, or legal moves. Everything comes from the Snapshot.
-- Kept-dice selection is the only game-looking local state; it is indexes into `game.dice`, cleared on every new Snapshot with new dice.
+- Kept-dice selection is the only game-looking local state; it is indexes into `game.dice`, cleared whenever the Game, Turn, or throw count changes (not keyed on the faces).
 - Buttons are disabled by `you` and `game.phase`, never by a local guess about the server.

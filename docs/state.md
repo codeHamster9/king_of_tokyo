@@ -14,10 +14,10 @@ Wire shape and redaction rules are in `protocol.md`; this file is about who owns
 
 | Layer | Holds | Mutability |
 |---|---|---|
-| Engine `GameState` | deck order, Shop, discard, Monsters, turn, phase, dice, prompt | **immutable**; `step()` returns a new Game |
-| `Room` | code, `hostSeat`, seats/claims/Ready/`connected`, `game` reference, `lastResult`, `version` | one mutable record, written by `apply()` |
+| Engine `GameState` | deck order, Shop, discard, Monsters, turn, phase, dice, prompt, elimination order | **immutable**; `step()` returns a new Game |
+| `Room` | code, `hostSeat`, seats/claims/Ready/`connected`, `game` reference, `gameNumber`, `lastResult`, `version`, `promptDeadline`, `emptySince`, `revokedTokens` | one mutable record, written by `applyCommand()` |
 | Identity | `token → Operator`, `Operator → sockets` | mutable maps |
-| Policy | Yield deadline, Abandon deadline, empty-since | deadlines plus timers |
+| Policy | Yield deadline (`promptDeadline`), Abandon deadline, `emptySince` | deadlines plus timers |
 
 The engine is pure: `step(game, command, pack, rng)` never mutates its input, never reads the clock, never touches a socket (ADR-0020). The Room is the thin shell around it. A legal Command swaps `room.game` for the returned Game, increments `room.version`, and reconciles timers.
 
@@ -27,8 +27,8 @@ The engine is pure: `step(game, command, pack, rng)` never mutates its input, ne
 WS frame
  → Zod parse
  → room = rooms.get(code); token → operator → seat
- → authorize (seat, phase, turn, Host)
  → expectedVersion === room.version?   else stale_version + current Snapshot
+ → authorize (seat, phase, turn, Host)
  → game' = step(room.game, translate(frame), pack, rng)
  → room.game = game'; room.version++
  → policy.reconcile(room)              // new Yield deadline, cancel stale timers
@@ -36,6 +36,8 @@ WS frame
 ```
 
 Node is single-threaded and this block contains no `await`, so a timer cannot interleave between the version check and the broadcast. If a handler ever needs I/O, do it after the broadcast, never inside the critical section.
+
+The version check runs **before** authorization: a stale Command is answered as `stale_version` even when it would also be illegal, with the current Snapshot and no mutation.
 
 Errors do **not** bump the version: an illegal Command or a stale one leaves the state untouched. `stale_version` is the one error that also returns the current Snapshot, because the sender is demonstrably behind.
 
@@ -52,7 +54,9 @@ Policy edits the same state through the same apply path:
 | Crown | `lastResult`, `game = null`, `phase = lobby`, Ready cleared, version++, broadcast |
 | Empty Room (10 min) | destroy the Room; nothing to broadcast |
 
-The Room’s `connected` flag is a projection of its socket set, but it lives in the Room record so it participates in the version and the Snapshot like any other state.
+`eliminateMonster(game, seat)` is the engine’s policy-only transition: the server calls it when an Abandon deadline fires (ADR-0011, ADR-0020). It is not a Command and has no wire form; the outcome is the same as reaching 0 Life, including the last-standing crown.
+
+The Room’s `connected` flag is a projection of its socket set, but it lives in the Room record so it participates in the version and the Snapshot like any other state. `promptDeadline` is the server’s absolute Yield deadline and the only source for `prompt.deadline`; an unexpectedly null value falls back to `serverTime`, never a re-derived 30 s rule.
 
 ### Redaction
 
@@ -62,25 +66,27 @@ Nothing is persisted. A restart drops the Room map; the next join or reconnect g
 
 ## Frontend
 
-One external store, three fields:
+One external store, four fields:
 
 ```ts
 {
   snapshot: Snapshot | null;
   pending: boolean;
   connection: "connecting" | "open" | "closed";
+  closeReason: CloseReason | null;
 }
 ```
 
 - **`snapshot` is the whole game.** A message replaces it wholesale when `version` is greater than the current one; duplicates and out-of-order messages are ignored. No reducer, no event log, no partial merge.
 - **`pending`** disables the controls from the moment a Command is sent until the next Snapshot or error. One Command in flight per tab; that is ADR-0009 in code.
 - **Commands** are stamped with `snapshot.version`. The UI stays honest, and the server check is the actual guarantee.
+- **`closeReason`** records a fatal handshake rejection (`token_revoked`, `unknown_room`, `room_full`, `game_in_progress`) so the edge screen can explain it; a normal close leaves it null and the socket retries. Both files read the codes from `CLOSE_CODES` in `@kot/protocol`.
 
 Everything displayed derives from `snapshot`: `you.isYourTurn`, `you.canAnswerPrompt`, `game.phase`, `game.shop`, `game.prompt`. The browser computes no damage, VP, legal move, or dice.
 
 Local-only state, never sent:
 
-- dice selected to keep — indexes into `game.dice`, cleared when a new roll arrives;
+- dice selected to keep — indexes into `game.dice`, cleared when `gameNumber`, `turn.number`, `turn.seat`, or `rollsUsed` changes (never keyed on the faces, so an identical reroll still resets);
 - the countdown ticker, derived from `prompt.deadline` and the `serverTime` offset;
 - toasts, hover, and open panels.
 
@@ -104,7 +110,7 @@ The token is a Room-scoped cookie, so two tabs in one Room are the same Operator
 
 ## Module map
 
-Server: `rooms.ts` (map and Room record), `commands.ts` (`apply` and authorization), `policy.ts` (timers and deadlines), `snapshot.ts` (projection and redaction), `ws.ts` (socket lifecycle), `http.ts` (join and static).
+Server: `hub.ts` (Room map, tokens, sockets, the apply-and-broadcast path), `rooms.ts` (Room and Seat record helpers), `commands.ts` (`applyCommand` and authorization), `policy.ts` (timers and deadlines), `snapshot.ts` (projection and redaction), `ws.ts` (socket lifecycle), `http.ts` (join and static).
 
 Browser: `store.ts` (the external store), `socket.ts` (connect, backoff, message routing), `App.tsx` (lobby/table switch), `Table.tsx` (render only).
 
