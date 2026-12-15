@@ -1,11 +1,16 @@
 import type {
+  ChoiceDecision,
+  Decision,
+  ExtraTurnDecision,
   Face,
   GameView,
+  MimicDecision,
   MonsterView,
   ResultView,
   RoomSeat,
   RoomView,
   Snapshot,
+  YieldDecision,
   YouView,
 } from "@kot/protocol";
 
@@ -28,6 +33,7 @@ export function makeSeat(seat: number, overrides: Partial<RoomSeat> = {}): RoomS
   };
 }
 
+/** Six Seats, the first two occupied by default (docs/protocol.md v2). */
 export function makeRoom(overrides: Partial<RoomView> = {}): RoomView {
   return {
     code: "ABC123",
@@ -39,6 +45,8 @@ export function makeRoom(overrides: Partial<RoomView> = {}): RoomView {
       makeSeat(1, { occupied: true, monsterId: "cyber-bunny", connected: true }),
       makeSeat(2),
       makeSeat(3),
+      makeSeat(4),
+      makeSeat(5),
     ],
     lastResult: null,
     ...overrides,
@@ -55,6 +63,8 @@ export function makeMonster(seat: number, overrides: Partial<MonsterView> = {}):
     energy: 0,
     place: "outside",
     keeps: [],
+    tokens: { poison: 0, shrink: 0, smoke: 0 },
+    mimic: null,
     eliminated: false,
     ...overrides,
   };
@@ -64,13 +74,15 @@ export function makeGame(overrides: Partial<GameView> = {}): GameView {
   return {
     phase: "awaitingRoll",
     firstSeat: 0,
-    turn: { seat: 0, number: 1 },
+    turn: { seat: 0, number: 1, dicePenalty: 0 },
     monsters: [makeMonster(0), makeMonster(1, { monsterId: "cyber-bunny" })],
     dice: [],
     diceCount: 6,
     rollsUsed: 0,
     throwsPerTurn: 3,
-    prompt: null,
+    decisions: [],
+    extraTurns: [],
+    shields: [],
     shop: ["card.alien-metabolism", "card.armor-plating", "card.heal"],
     shopCosts: [3, 4, 3],
     deckCount: 19,
@@ -90,16 +102,76 @@ export function makeSnapshot({
   return {
     version,
     serverTime,
-    contentPack: "base-v1",
+    contentPack: "base-v2",
     room: view,
     game: game === null ? null : { ...makeGame(), ...game },
     you: {
       seat: 0,
       isHost: true,
       isYourTurn: false,
-      canAnswerPrompt: false,
+      canAnswerDecision: false,
+      private: { peekedCardIds: [] },
       ...you,
     },
+  };
+}
+
+export function makeDecision(
+  overrides: Partial<YieldDecision> & Pick<YieldDecision, "id"> = { id: "decision-1" },
+): Decision {
+  return {
+    seat: 0,
+    kind: "yield",
+    deadline: "2026-01-01T00:00:30.000Z",
+    payload: { attack: 3, wounds: 2, place: "city" },
+    responses: ["stay", "leave"],
+    ...overrides,
+  };
+}
+
+export function makeChoice(
+  overrides: Partial<ChoiceDecision> & Pick<ChoiceDecision, "id"> = { id: "choice-1" },
+): ChoiceDecision {
+  return {
+    seat: 0,
+    kind: "choice",
+    deadline: "2026-01-01T00:00:15.000Z",
+    payload: {
+      event: "attack",
+      cardId: "card.heal",
+      triggerIndex: 0,
+      source: 1,
+      choice: "targetMonster",
+      options: ["1"],
+    },
+    responses: ["accept", "pass"],
+    ...overrides,
+  };
+}
+
+export function makeMimic(
+  overrides: Partial<MimicDecision> & Pick<MimicDecision, "id"> = { id: "mimic-1" },
+): MimicDecision {
+  return {
+    seat: 0,
+    kind: "mimic",
+    deadline: "2026-01-01T00:00:15.000Z",
+    payload: { source: 0, options: ["card.armor-plating"], cost: 0 },
+    responses: ["accept", "pass"],
+    ...overrides,
+  };
+}
+
+export function makeExtraTurn(
+  overrides: Partial<ExtraTurnDecision> & Pick<ExtraTurnDecision, "id"> = { id: "extra-1" },
+): ExtraTurnDecision {
+  return {
+    seat: 0,
+    kind: "extraTurn",
+    deadline: "2026-01-01T00:00:15.000Z",
+    payload: { source: 0, dicePenalty: 1, cardId: "card.freeze-time" },
+    responses: ["accept", "pass"],
+    ...overrides,
   };
 }
 

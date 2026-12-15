@@ -9,7 +9,7 @@ const room = (overrides: Partial<RoomView> = {}): RoomView => ({
   phase: "lobby",
   hostSeat: 0,
   gameNumber: 0,
-  seats: [0, 1, 2, 3].map((seat) => ({
+  seats: [0, 1, 2, 3, 4, 5].map((seat) => ({
     seat,
     occupied: seat < 2,
     monsterId: seat < 2 ? "alienoid" : null,
@@ -41,7 +41,7 @@ describe("parsePath", () => {
   });
 });
 
-describe("redirect matrix from docs/v1-screens.md", () => {
+describe("redirect matrix from docs/v2-screens.md", () => {
   const cases: Array<{
     path: string;
     view: "bare" | "lobby" | "table" | "result";

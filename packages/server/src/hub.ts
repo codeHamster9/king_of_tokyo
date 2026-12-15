@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { BASE_V1 } from "@kot/content";
+import { BASE_V2 } from "@kot/content";
 import type { ContentPack, Rng } from "@kot/engine";
 import {
   type CloseReason,
@@ -10,11 +10,12 @@ import {
   normalizeRoomCode,
   type Snapshot,
 } from "@kot/protocol";
-import { type ApplyContext, applyAbandon, applyCommand, applyYieldTimeout } from "./commands.js";
+import { type ApplyContext, applyAbandon, applyCommand, applyDecisionTimeout } from "./commands.js";
 import {
   createDeadlinePolicy,
   DEFAULT_ABANDON_SECONDS,
   DEFAULT_EMPTY_ROOM_SECONDS,
+  DEFAULT_OPTIONAL_SECONDS,
   DEFAULT_YIELD_SECONDS,
   type PolicyEvent,
   type RoomPolicy,
@@ -38,6 +39,7 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export interface HubOptions {
   maxRooms?: number | undefined;
   yieldSeconds?: number | undefined;
+  optionalSeconds?: number | undefined;
   abandonSeconds?: number | undefined;
   emptyRoomSeconds?: number | undefined;
   contentPack?: ContentPack | undefined;
@@ -80,13 +82,14 @@ export class RoomHub {
 
   constructor(options: HubOptions = {}) {
     this.options = options;
-    this.pack = options.contentPack ?? BASE_V1;
+    this.pack = options.contentPack ?? BASE_V2;
     this.policy =
       options.policy ??
       createDeadlinePolicy(
         { onPolicyEvent: (room, event, now) => this.onPolicyEvent(room, event, now) },
         {
           yieldSeconds: options.yieldSeconds ?? DEFAULT_YIELD_SECONDS,
+          optionalSeconds: options.optionalSeconds ?? DEFAULT_OPTIONAL_SECONDS,
           abandonSeconds: options.abandonSeconds ?? DEFAULT_ABANDON_SECONDS,
           emptyRoomSeconds: options.emptyRoomSeconds ?? DEFAULT_EMPTY_ROOM_SECONDS,
           timers: options.timers,
@@ -282,8 +285,8 @@ export class RoomHub {
     }
 
     switch (event.type) {
-      case "yieldTimeout": {
-        const applied = applyYieldTimeout(room, event.promptId, this.contextFor(room));
+      case "decisionTimeout": {
+        const applied = applyDecisionTimeout(room, event.decisionId, this.contextFor(room));
         this.policy.reconcile(room, now);
         if (applied) {
           this.broadcast(room, now);
@@ -291,7 +294,7 @@ export class RoomHub {
         return;
       }
       case "abandon": {
-        if (!applyAbandon(room, event.seat, event.token)) {
+        if (!applyAbandon(room, event.seat, event.token, this.contextFor(room))) {
           return;
         }
         this.policy.reconcile(room, now);
@@ -319,10 +322,7 @@ export class RoomHub {
   }
 
   snapshotFor(room: Room, seat: number, now = this.now()): Snapshot {
-    return buildSnapshot(room, seat, now, {
-      contentPack: this.pack.id,
-      pack: this.pack,
-    });
+    return buildSnapshot(room, seat, now, { pack: this.pack });
   }
 
   /** One timestamp and one projection per Seat per broadcast. */

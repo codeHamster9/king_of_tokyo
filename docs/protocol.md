@@ -2,6 +2,8 @@
 
 One WebSocket per Operator. The browser sends Commands and receives Snapshots; it never applies a Command locally (ADR-0009). Identity is the Room-scoped token cookie (ADR-0010), and the Room is addressed by its 6-character join code (ADR-0015).
 
+Most of this file still describes the **v1 wire**, kept as the rules and shapes v2 extends; the final section is the v2 wire. Since `IDA-30` only protocol v2 ships: `@kot/protocol` exports the v2 names directly, the server speaks v2, and the web client speaks v2. No process or package speaks both versions at runtime.
+
 ## Envelope
 
 ```ts
@@ -121,7 +123,7 @@ The dice the roller is *keeping* are not in the Snapshot. Selection is local UI 
 
 | From | Command | To | Notes |
 |---|---|---|---|
-| lobby | `startGame` | `awaitingRoll` | Host; 2–4 occupied Seats; all Ready |
+| lobby | `startGame` | `awaitingRoll` | Host; 2–6 occupied Seats; all Ready |
 | `awaitingRoll` | `roll` | `awaitingRoll` | up to 3 throws |
 | `awaitingRoll` | `commitRoll` | `awaitingYield` or `buying` | apply numbers, Energy, Hearts, Attack, Yield, entry |
 | `awaitingYield` | `answerPrompt` | `buying` | stay, or leave and let the attacker enter |
@@ -140,7 +142,7 @@ A crown — 20 VP at `endTurn`, or one living Monster at any moment — destroys
 - `claimMonster` — Seat free of that Monster; sets the claim and clears Ready.
 - `releaseMonster` — clears the claim and Ready.
 - `setReady` — `true` requires a claimed Monster.
-- `startGame` — Host only; 2–4 occupied Seats, every Operator Ready, every Seat claimed.
+- `startGame` — Host only; 2–6 occupied Seats, every Operator Ready, every Seat claimed.
 - `kick` — Host only; another occupied Seat; frees it and revokes the token.
 
 **Game**:
@@ -183,7 +185,7 @@ The handshake upgrades and then closes immediately with an application close cod
 | Code | Reason | Meaning |
 |---|---|---|
 | `4404` | `unknown_room` | no Room at that code, or it was destroyed |
-| `4409` | `room_full` | all four Seats are occupied |
+| `4409` | `room_full` | all six Seats are occupied |
 | `4410` | `game_in_progress` | a Game is running and the token is unknown |
 | `4403` | `token_revoked` | the Room revoked this token (kick or Abandon) |
 
@@ -203,3 +205,199 @@ A plain HTTP `GET /r/:code/ws` returns `404` and never mints a Seat or a token.
 - **Kick** is lobby-only; it frees the Seat, clears the claim and Ready, and revokes the token.
 - **Crown** keeps the Room alive for a rematch; the Game object is gone and lobby controls are live immediately. `lastResult` holds the frozen standings and is cleared by the next `startGame`; the browser renders it at `/r/:code/result` with no extra wire state.
 - **Empty Room** — no connected Operators for 10 minutes — is destroyed, and a restart destroys every Room.
+
+## Protocol v2 (spoken by the server)
+
+`@kot/protocol` exports v2 directly: `Snapshot`, `Command`, `Decision`, `DecisionResponse`, `PrivateView`, and the matching schemas. `IDA-30` removed the v1 exports as a clean break; there is no `v2` namespace and no dual-version runtime. v2 keeps `normalizeRoomCode` and the join close codes.
+
+### Envelope
+
+```ts
+type Command = { expectedVersion: number } & (
+  | /* the v1 Room and Game Commands, except the additions below */
+  | { type: "buy"; slot: 0 | 1 | 2; energy?: number } // Battery Monster load
+  | {
+      type: "answerDecision";
+      decisionId: string;
+      response: DecisionResponse; // stay | leave | accept | pass
+      answer?: DecisionAnswer;    // target Seat, die, Keep, amount, or card
+    }
+  | {
+      type: "activate";
+      cardId: string;
+      targetSeat?: number;   // Healing Ray, Parasitic Tentacles
+      dieIndex?: number;     // Herd Culler, Plot Twist, Stretchy
+      face?: Face;           // any-result die changes
+      amount?: number;       // Healing Ray's Life
+      keepCardId?: string;   // Parasitic Tentacles' purchased Keep
+      buy?: boolean;         // Made in a Lab
+    }
+);
+
+type ServerMessage =
+  | { type: "snapshot"; snapshot: Snapshot }
+  | { type: "error"; code: ErrorCode; message: string; snapshot?: Snapshot };
+```
+
+`expectedVersion` and `stale_version` work exactly as in v1: a mismatch returns the current Snapshot and mutates nothing, and every accepted Command or clock event bumps `version` and broadcasts a full, personalized Snapshot. `answerDecision` replaces `answerPrompt`; a Decision's `id` identifies which pause is being answered, `response` must be one of its advertised responses, and `answer` carries the chosen target, die, Keep, card, or amount for a v2.1 choice.
+
+`activate` uses an activated Keep the sender owns (or is Mimicking) on their own Turn. The server authorizes the Seat, the card's presence, its `buying`/`anyTime` timing, and the Energy cost before the engine applies the same checks. The payload is the ability's immediate choice: Healing Ray sends `targetSeat` **and** `amount`, Herd Culler/Plot Twist/Stretchy send `dieIndex` (plus `face` where any result is allowed), Made in a Lab sends `buy`, and Parasitic Tentacles sends `targetSeat` + `keepCardId`. A malformed or unaffordable activation changes nothing and returns an error.
+
+### Snapshot
+
+```ts
+interface Snapshot {
+  version: number;
+  serverTime: string;            // ISO 8601
+  contentPack: string;           // "base-v2" in production; a fixture pack is allowed
+  room: RoomView;
+  game: GameView | null;
+  you: YouView;
+}
+
+interface RoomView {
+  code: string;
+  phase: "lobby" | "playing";
+  hostSeat: number;
+  gameNumber: number;
+  seats: RoomSeat[];           // exactly 6; empty slots have occupied=false
+  lastResult: ResultView | null;
+}
+
+interface RoomSeat {
+  seat: number;                  // 0..5
+  occupied: boolean;
+  monsterId: string | null;
+  ready: boolean;
+  connected: boolean;
+}
+
+interface GameView {
+  phase: "awaitingRoll" | "awaitingYield" | "buying";
+  firstSeat: number;
+  turn: { seat: number; number: number; dicePenalty: number };
+  monsters: MonsterView[];
+  dice: Face[];
+  diceCount: number;
+  rollsUsed: 0 | 1 | 2 | 3 | 4;
+  throwsPerTurn: number;
+  decisions: Decision[];         // every pending Decision; may be several
+  extraTurns: { seat: number; dicePenalty: number }[]; // queued at end of Turn
+  shields: number[];             // Seats protected from damage this Turn
+  shop: (string | null)[];
+  shopCosts: (number | null)[];
+  deckCount: number;             // never the deck order
+  discard: string[];
+}
+
+interface MonsterView {
+  seat: number;
+  monsterId: string;
+  life: number;
+  maxLife: number;
+  vp: number;
+  energy: number;
+  place: "outside" | "city" | "bay";
+  keeps: string[];
+  tokens: { poison: number; shrink: number; smoke: number }; // public counters
+  mimic: { cardId: string; seat: number } | null;            // copied Keep
+  eliminated: boolean;
+}
+
+interface YouView {
+  seat: number;
+  isHost: boolean;
+  isYourTurn: boolean;
+  canAnswerDecision: boolean;
+  private: PrivateView;          // hidden knowledge; never sent to others
+}
+
+interface PrivateView {
+  /**
+   * Cards this Operator has peeked; never sent to others. Peeks are one card
+   * at a time per activation (the engine keeps the top card on the deck), so
+   * this list holds zero or one id; it resets when the Turn changes.
+   */
+  peekedCardIds: string[];
+}
+```
+
+`awaitingYield` is retained while any Decision is pending; v2.1 reactions add pauses without adding public phases. A 5–6 player Attack can issue two Yield Decisions in one batch, one per defended Tokyo place. v2.1 choices, Mimic offers, and extra-turn offers can coexist with Yields or with each other.
+
+### Decisions
+
+```ts
+type DecisionResponse = "stay" | "leave" | "accept" | "pass";
+
+type Decision = {
+  id: string;
+  seat: number;                  // the Operator who must answer
+  kind: "yield" | "choice" | "mimic" | "extraTurn";
+  deadline: string;              // ISO 8601, absolute server deadline
+  payload: YieldPayload | ChoicePayload | MimicPayload | ExtraTurnPayload;
+  responses: DecisionResponse[]; // stay/leave for yield, accept/pass for v2.1
+};
+
+interface YieldPayload {
+  attack: number;
+  wounds: number;
+  place: "city" | "bay";
+}
+
+interface ChoicePayload {
+  event: TriggerEvent;           // attack | damaged | buy | energyGain | death |
+                                 // endOfTurn | startOfTurn | rollPattern |
+                                 // otherRoll | yield | reveal
+  cardId: string;                // the Keep whose trigger is asking
+  triggerIndex: number;          // index into that card's effects
+  source: number;                // the Seat whose action caused the event
+  choice: "targetMonster" | "targetKeep" | "targetDie" | "payEnergy" |
+          "peekDeck" | "buyRevealed" | "discardKeep" | "confirm";
+  options: string[];             // public Seats, die indexes, card ids, or costs
+  slot?: number;                 // Shop slot for a revealed card
+}
+
+interface MimicPayload {
+  source: number;
+  options: string[];             // Keep card ids the Mimic owner may copy
+  cost: number;                  // 1 when moving the token at start of turn
+}
+
+interface ExtraTurnPayload {
+  source: number;
+  dicePenalty: number;
+  cardId: string;
+}
+
+interface DecisionAnswer {
+  seat?: number;
+  dieIndex?: number;
+  face?: Face;
+  cardIds?: string[];
+  amount?: number;
+  cardId?: string;
+  buy?: boolean;
+}
+```
+
+Every Decision is public in `game.decisions`, carries its own absolute deadline, and lists the responses it allows (ADR-0023). A Game may have several pending Decisions, including more than one for the same Operator.
+
+Clocks are per Decision class (v2-plan lock 16):
+
+| Class | Kinds | Clock | Timeout default |
+|---|---|---|---|
+| mandatory | `yield` | 30 s | `stay` |
+| optional | `choice`, `mimic`, `extraTurn` | 15 s | `pass` |
+
+The server runs one timer per Decision. A timeout re-checks that the Decision is still pending, applies its documented default through the same versioned engine path as an answer, bumps `version` once, and broadcasts once. A pending Decision removed by an earlier answer or timeout is never applied twice. A `choice` only applies on `accept` with a valid target; `pass` applies no effect.
+
+The web shows one modal per Operator, earliest deadline first. Future kinds extend the `Decision` union and the response list rather than adding new Commands. Whether a defender holds Jets is display-only copy in the browser (the same kind of lookup as a card name): the engine owns `noYieldDamage`, and the Snapshot already carries the conditional `wounds` value, so no extra wire field is needed.
+
+Room rules differ from the v1 section only in size: `startGame` needs 2–6 occupied Seats (every Seat claimed and Ready), and Rooms hold six Seats. A seventh join is `room_full`; `kick` stays lobby-only and `buy` may carry the Battery Monster's `energy` load.
+
+### Redaction and errors
+
+- Deck order never appears in a v2 Snapshot; only `deckCount` crosses the socket. Tokens, a Mimic copy, queued extra turns, and Shields are public table state since IDA-35.
+- `game` is identical for every recipient; `you` is the only personalized block, and hidden knowledge lives in `you.private` (ADR-0019, ADR-0023).
+- `you.private.peekedCardIds` lists cards that Operator has peeked. It is empty for every other Operator and never appears in `game`.
+- `unknown_decision` replaces `unknown_prompt`. The remaining error codes and the join close codes are unchanged.

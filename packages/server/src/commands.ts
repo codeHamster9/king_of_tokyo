@@ -1,6 +1,13 @@
-import type { ContentPack, Command as EngineCommand, GameSeat, GameState, Rng } from "@kot/engine";
-import { createGame, eliminateMonster, step } from "@kot/engine";
-import type { Command, ErrorCode } from "@kot/protocol";
+import type {
+  ContentPack,
+  Command as EngineCommand,
+  DecisionAnswer as EngineDecisionAnswer,
+  GameSeat,
+  GameState,
+  Rng,
+} from "@kot/engine";
+import { createGame, defaultResponse, eliminateMonster, step } from "@kot/engine";
+import type { Command, ErrorCode, DecisionAnswer as WireDecisionAnswer } from "@kot/protocol";
 import type { Room, SocketLike } from "./rooms.js";
 import { clearSeat, occupiedSeats, passHostClockwise, seatIsConnected } from "./rooms.js";
 
@@ -23,7 +30,7 @@ const ROOM_COMMANDS: ReadonlySet<Command["type"]> = new Set([
 
 /**
  * The single synchronous write path (docs/state.md):
- * authorize → version check → apply/step → version++ → settle a crown.
+ * version check → authorize → apply/step → version++ → settle a crown.
  * The caller reconciles policy and broadcasts after this returns.
  */
 export function applyCommand(
@@ -69,7 +76,7 @@ function authorize(room: Room, seat: number, command: Command, pack: ContentPack
   if (ROOM_COMMANDS.has(command.type)) {
     return authorizeRoom(room, seat, command, pack);
   }
-  return authorizeGame(room, seat, command);
+  return authorizeGame(room, seat, command, pack);
 }
 
 function authorizeRoom(
@@ -124,8 +131,8 @@ function authorizeStart(room: Room, seat: number): Denial | null {
     return deny("not_host", "only the Host can start the Game");
   }
   const occupied = occupiedSeats(room);
-  if (occupied.length < 2 || occupied.length > 4) {
-    return deny("illegal_phase", "a Game needs 2–4 Operators");
+  if (occupied.length < 2 || occupied.length > room.seats.length) {
+    return deny("illegal_phase", "a Game needs 2–6 Operators");
   }
   for (const index of occupied) {
     const record = room.seats[index];
@@ -139,21 +146,29 @@ function authorizeStart(room: Room, seat: number): Denial | null {
   return null;
 }
 
-function authorizeGame(room: Room, seat: number, command: Command): Denial | null {
+function authorizeGame(
+  room: Room,
+  seat: number,
+  command: Command,
+  pack: ContentPack,
+): Denial | null {
   const game = room.game;
   if (room.phase !== "playing" || game === null || game.phase === "ended") {
     return deny("illegal_phase", "no Game is running");
   }
 
-  if (command.type === "answerPrompt") {
-    if (game.phase !== "awaitingYield" || game.prompt === null) {
-      return deny("unknown_prompt", "no Prompt is open");
+  if (command.type === "answerDecision") {
+    if (game.phase !== "awaitingYield") {
+      return deny("unknown_decision", "no Decision is open");
     }
-    if (command.promptId !== game.prompt.id) {
-      return deny("unknown_prompt", "that Prompt is no longer open");
+    const decision =
+      (game.decisions ?? []).find((candidate) => candidate.id === command.decisionId) ??
+      (game.pendingDecisions ?? []).find((candidate) => candidate.id === command.decisionId);
+    if (decision === undefined) {
+      return deny("unknown_decision", "that Decision is no longer open");
     }
-    if (game.prompt.seat !== seat) {
-      return deny("not_your_turn", "the Prompt belongs to another Seat");
+    if (decision.seat !== seat) {
+      return deny("not_your_turn", "the Decision belongs to another Seat");
     }
     return null;
   }
@@ -174,9 +189,55 @@ function authorizeGame(room: Room, seat: number, command: Command): Denial | nul
       return game.phase === "buying"
         ? null
         : deny("illegal_phase", "the Game is not in the buy step");
+    case "activate":
+      return authorizeActivate(game, seat, command.cardId, pack);
     default:
       return deny("unknown_command", `"${command.type}" is not a Game Command`);
   }
+}
+
+/**
+ * Activated Keeps are legal on their owner's own Turn when the card is in their
+ * Keeps (or Mimicked), the timing allows the current phase, and they can pay.
+ * The engine re-checks every one of these; this is the wire-level denial that
+ * keeps an obviously illegal activation out of `step`.
+ */
+function authorizeActivate(
+  game: GameState,
+  seat: number,
+  cardId: string,
+  pack: ContentPack,
+): Denial | null {
+  const monster = game.monsters.find((candidate) => candidate.seat === seat);
+  if (monster === undefined || monster.eliminated) {
+    return deny("illegal_phase", "your Monster is not in play");
+  }
+  // A Mimic copy is activated as if it were the copied Keep.
+  const owned =
+    monster.keeps.includes(cardId) ||
+    (monster.mimic !== undefined && monster.mimic.cardId === cardId);
+  if (!owned) {
+    return deny("illegal_phase", "you do not hold that activated card");
+  }
+  const definition = pack.cards.find((card) => card.id === cardId);
+  if (definition === undefined) {
+    return deny("unknown_command", `unknown card "${cardId}"`);
+  }
+  const activated = definition.effects.find((effect) => effect.type === "activated");
+  const parasitic = definition.effects.some(
+    (effect) => effect.type === "special" && effect.special === "parasiticTentacles",
+  );
+  if (activated === undefined && !parasitic) {
+    return deny("unknown_command", `"${cardId}" has no activated ability`);
+  }
+  if (activated?.type === "activated" && activated.timing === "buying" && game.phase !== "buying") {
+    return deny("illegal_phase", "that card is activated only while buying");
+  }
+  const cost = activated?.type === "activated" ? (activated.cost?.energy ?? 0) : 0;
+  if (monster.energy < cost) {
+    return deny("illegal_purchase", "not enough Energy to activate that card");
+  }
+  return null;
 }
 
 function applyRoomCommand(
@@ -262,18 +323,34 @@ function applyGameCommand(
 }
 
 /**
- * A Yield clock event: re-check the Prompt is still the live one, then apply
- * `stay` through the engine and the same versioned path.
+ * A Decision deadline: re-check that the Decision is still pending, then apply
+ * its documented default through the engine and the same versioned path. Yields
+ * default to `stay`; every v2.1 pause defaults to `pass`. Several Decisions may
+ * be pending; only this one is answered (ADR-0023, ADR-0026).
  */
-export function applyYieldTimeout(room: Room, promptId: string, context: ApplyContext): boolean {
+export function applyDecisionTimeout(
+  room: Room,
+  decisionId: string,
+  context: ApplyContext,
+): boolean {
   const game = room.game;
-  if (game === null || game.phase !== "awaitingYield" || game.prompt?.id !== promptId) {
+  if (game === null || game.phase !== "awaitingYield" || game.result !== null) {
     return false;
   }
 
+  const yieldDecision = (game.decisions ?? []).find((candidate) => candidate.id === decisionId);
+  const pendingDecision = (game.pendingDecisions ?? []).find(
+    (candidate) => candidate.id === decisionId,
+  );
+  const decision = yieldDecision ?? pendingDecision;
+  if (decision === undefined) {
+    return false;
+  }
+
+  const response = pendingDecision === undefined ? "stay" : defaultResponse(pendingDecision);
   const next = step(
     game,
-    { type: "answerPrompt", seat: game.prompt.seat, promptId, choice: "stay" },
+    { type: "answerDecision", seat: decision.seat, decisionId, response },
     context.contentPack,
     context.rng,
   );
@@ -291,14 +368,21 @@ export function applyYieldTimeout(room: Room, promptId: string, context: ApplyCo
  * Monster, revoke the token, and pass Host clockwise (ADR-0011, ADR-0013).
  * Returns false if the Operator reconnected or the Seat was already reused.
  */
-export function applyAbandon(room: Room, seat: number, token: string): boolean {
+export function applyAbandon(
+  room: Room,
+  seat: number,
+  token: string,
+  context: ApplyContext,
+): boolean {
   const record = room.seats[seat];
   if (record === undefined || record.token !== token || seatIsConnected(record)) {
     return false;
   }
 
   if (room.game !== null) {
-    commitGame(room, eliminateMonster(room.game, seat));
+    // The Abandon passes the Turn through the normal start-of-turn path, so it
+    // needs the same pack/RNG as every other transition.
+    commitGame(room, eliminateMonster(room.game, seat, context.contentPack, context.rng));
   }
 
   room.revokedTokens.add(token);
@@ -325,15 +409,33 @@ function translate(command: Command, seat: number): EngineCommand {
       return { type: "roll", seat, reroll: command.reroll };
     case "commitRoll":
       return { type: "commitRoll", seat };
-    case "answerPrompt":
+    case "answerDecision":
       return {
-        type: "answerPrompt",
+        type: "answerDecision",
         seat,
-        promptId: command.promptId,
-        choice: command.choice,
+        decisionId: command.decisionId,
+        response: command.response,
+        ...(command.answer === undefined ? {} : { answer: engineAnswer(command.answer) }),
+      };
+    case "activate":
+      return {
+        type: "activate",
+        seat,
+        cardId: command.cardId,
+        ...(command.targetSeat === undefined ? {} : { targetSeat: command.targetSeat }),
+        ...(command.dieIndex === undefined ? {} : { dieIndex: command.dieIndex }),
+        ...(command.face === undefined ? {} : { face: command.face }),
+        ...(command.amount === undefined ? {} : { amount: command.amount }),
+        ...(command.keepCardId === undefined ? {} : { keepCardId: command.keepCardId }),
+        ...(command.buy === undefined ? {} : { buy: command.buy }),
       };
     case "buy":
-      return { type: "buy", seat, slot: command.slot };
+      return {
+        type: "buy",
+        seat,
+        slot: command.slot,
+        ...(command.energy === undefined ? {} : { energy: command.energy }),
+      };
     case "sweep":
       return { type: "sweep", seat };
     case "endTurn":
@@ -341,6 +443,19 @@ function translate(command: Command, seat: number): EngineCommand {
     default:
       throw new Error(`"${command.type}" is not an engine Command`);
   }
+}
+
+/** Copies only the fields the answer actually carries (exact optional types). */
+function engineAnswer(answer: WireDecisionAnswer): EngineDecisionAnswer {
+  return {
+    ...(answer.seat === undefined ? {} : { seat: answer.seat }),
+    ...(answer.dieIndex === undefined ? {} : { dieIndex: answer.dieIndex }),
+    ...(answer.face === undefined ? {} : { face: answer.face }),
+    ...(answer.cardIds === undefined ? {} : { cardIds: answer.cardIds }),
+    ...(answer.amount === undefined ? {} : { amount: answer.amount }),
+    ...(answer.cardId === undefined ? {} : { cardId: answer.cardId }),
+    ...(answer.buy === undefined ? {} : { buy: answer.buy }),
+  };
 }
 
 function unchangedError(command: Command): { code: ErrorCode; message: string } {
@@ -351,8 +466,10 @@ function unchangedError(command: Command): { code: ErrorCode; message: string } 
     case "buy":
     case "sweep":
       return { code: "illegal_purchase", message: "that purchase is not legal" };
-    case "answerPrompt":
-      return { code: "unknown_prompt", message: "that Prompt is no longer open" };
+    case "answerDecision":
+      return { code: "unknown_decision", message: "that Decision is no longer open" };
+    case "activate":
+      return { code: "illegal_phase", message: "that activation is not legal now" };
     default:
       return { code: "illegal_phase", message: "that Command is not legal now" };
   }
@@ -363,7 +480,7 @@ function settleCrown(room: Room, game: GameState): void {
   room.lastResult = game.result;
   room.game = null;
   room.phase = "lobby";
-  room.promptDeadline = null;
+  room.decisionDeadlines.clear();
   for (const seat of room.seats) {
     seat.ready = false;
   }

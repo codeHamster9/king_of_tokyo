@@ -17,7 +17,7 @@ The Host removing another Operator in the lobby. The Seat is freed and the token
 _Avoid_: ban, remove, eject
 
 **Game**:
-A single match under the standard-base rulebook, 2–4 Monsters, Tokyo City only, first to 20 Victory Points or last Monster standing. Born when the Host starts; dies at the crown. Does not know about sockets or Host.
+A single match under the standard-base rulebook, first to 20 Victory Points or last Monster standing. v1 is 2–4 Monsters with Tokyo City only; v2 is 2–6 Monsters and adds Tokyo Bay at 5–6. Born when the Host starts; dies at the crown. Does not know about sockets or Host.
 _Avoid_: session, round (a round is a cycle of turns), match (unless we later need it for a series of Games)
 
 **Turn**:
@@ -53,11 +53,11 @@ A Game with exactly two Monsters. Entering Tokyo grants 1 Energy instead of 1 Vi
 _Avoid_: 2-player variant (that is the rulebook’s heading, not our term)
 
 **Place**:
-Where a Monster stands: Outside, City, or Bay. v1 never occupies Bay. City and Bay are both “in Tokyo”.
+Where a Monster stands: Outside, City, or Bay. v1 never occupies Bay; v2 uses it only while 5–6 Monsters remain. City and Bay are both “in Tokyo”.
 _Avoid_: location, zone, tile, inTokyo (boolean)
 
 **Tokyo**:
-City, plus Bay when a later Game uses 5–6 Seats. In v1, Tokyo means City. A Monster enters only through an Attack: an empty Tokyo, a Yield, or a target eliminated by that Attack. Entry is the last action of Resolve Dice, after every other effect. Power-card damage never puts a Monster in Tokyo.
+City, plus Bay while a v2 Game has 5–6 Monsters. In v1, Tokyo means City. A Monster enters only through an Attack: an empty Tokyo, a Yield, or a target eliminated by that Attack. Entry is the last action of Resolve Dice, after every other effect. Power-card damage never puts a Monster in Tokyo.
 _Avoid_: board, map, city (as a name for the whole Game)
 
 **Life Points**:

@@ -71,6 +71,14 @@ describe("Content contract", () => {
     expect(() => validateContentPack(broken)).toThrow(/unknown effect primitive "explode"/);
   });
 
+  it("rejects a card with no effects", () => {
+    const empty = {
+      ...pack,
+      cards: [{ id: "fixture.empty", cost: 1, kind: "discard", effects: [] }],
+    } as ContentPack;
+    expect(() => validateContentPack(empty)).toThrow(/has no implementation/);
+  });
+
   it("rejects a negative card cost or a malformed amount", () => {
     const negativeCost = {
       ...pack,
@@ -92,10 +100,16 @@ describe("Content contract", () => {
     expect(() => validateContentPack(negativeAmount)).toThrow(/needs a non-negative amount/);
   });
 
-  it("rejects a Game that is not 2–4 Seats", () => {
-    expect(() => createGame(seats("alienoid"), pack, firstSeatRng)).toThrow(/2–4 Seats/);
-    expect(() => createGame(seats(...MONSTER_IDS.slice(0, 5)), pack, firstSeatRng)).toThrow(
-      /2–4 Seats/,
+  it("accepts a Game of 2–6 Seats and rejects anything else", () => {
+    expect(createGame(seats(...MONSTER_IDS.slice(0, 5)), pack, firstSeatRng).monsters).toHaveLength(
+      5,
+    );
+    expect(createGame(seats(...MONSTER_IDS.slice(0, 6)), pack, firstSeatRng).monsters).toHaveLength(
+      6,
+    );
+    expect(() => createGame(seats("alienoid"), pack, firstSeatRng)).toThrow(/2–6 Seats/);
+    expect(() => createGame(seats(...MONSTER_IDS, "alienoid"), pack, firstSeatRng)).toThrow(
+      /2–6 Seats/,
     );
   });
 

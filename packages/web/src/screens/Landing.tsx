@@ -8,7 +8,7 @@ const ROOM_CODE = /^[0-9A-HJKMNP-TV-Z]{6}$/;
 export interface LandingProps {
   createRoom: () => Promise<CreateRoomResult>;
   onJoin: (code: string) => void;
-  /** A handshake rejection shown on the join screen (v1-screens.md). */
+  /** A handshake rejection shown on the join screen (v2-screens.md). */
   error?: string | null;
 }
 
@@ -47,7 +47,7 @@ export function Landing({ createRoom, onJoin, error = null }: LandingProps) {
   return (
     <main className="screen landing">
       <h1>King of Tokyo</h1>
-      <p className="tagline">A private digital table for 2–4 Monsters.</p>
+      <p className="tagline">A private digital table for 2–6 Monsters.</p>
 
       <section className="panel" aria-label="Create a Room">
         <h2>Create a Room</h2>

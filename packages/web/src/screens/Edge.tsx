@@ -27,7 +27,7 @@ export function EdgeNotice({ title, message }: EdgeNoticeProps) {
   );
 }
 
-/** Handshake rejections shown on the join screen (v1-screens.md § Edge screens). */
+/** Handshake rejections shown on the join screen (v2-screens.md § Edge screens). */
 export function joinErrorCopy(reason: CloseReason): string {
   switch (reason) {
     case "unknown_room":
@@ -46,7 +46,7 @@ export function closedRoomCopy(reason: CloseReason): EdgeNoticeProps {
     case "unknown_room":
       return { title: "This Room has closed", message: "The Room no longer exists." };
     case "room_full":
-      return { title: "This Room is full", message: "All four Seats are taken." };
+      return { title: "This Room is full", message: "All six Seats are taken." };
     case "game_in_progress":
       return {
         title: "A Game is already running in this Room",

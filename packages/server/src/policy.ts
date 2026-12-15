@@ -2,8 +2,9 @@ import type { Room } from "./rooms.js";
 import { roomIsConnected, seatIsConnected } from "./rooms.js";
 
 /**
- * The clock seam. `policy.ts` owns the 30 s Yield, the 60 s Abandon, and the
- * 10 min empty-Room timer; the Hub owns how a fired timer changes the Room.
+ * The clock seam. `policy.ts` owns the Decision deadlines, the 60 s Abandon,
+ * and the 10 min empty-Room timer; the Hub owns how a fired timer changes the
+ * Room.
  *
  * Timers are injected so tests can drive Vitest fake timers (or a manual
  * scheduler) without sleeping. Production uses Node's timers.
@@ -21,7 +22,7 @@ export const nodeTimers: Timers = {
 };
 
 export type PolicyEvent =
-  | { readonly type: "yieldTimeout"; readonly promptId: string }
+  | { readonly type: "decisionTimeout"; readonly decisionId: string }
   | { readonly type: "abandon"; readonly seat: number; readonly token: string }
   | { readonly type: "emptyRoom" };
 
@@ -47,12 +48,34 @@ export interface RoomPolicy {
   dispose?(room: Room): void;
 }
 
-export const DEFAULT_YIELD_SECONDS = 30;
+/**
+ * Decision clock classes (ADR-0014, ADR-0023, v2-plan lock 16). Mandatory
+ * pauses (Yield) get 30 s; optional reactions, choices, Mimic offers, and extra
+ * turns get 15 s and default to pass.
+ */
+export const DECISION_CLOCKS = { mandatory: 30, optional: 15 } as const;
+export type DecisionClass = keyof typeof DECISION_CLOCKS;
+
+const OPTIONAL_KINDS: ReadonlySet<string> = new Set(["reaction", "choice", "mimic", "extraTurn"]);
+
+/** Yield stays mandatory; every v2.1 pause is optional (ADR-0026). */
+export function decisionClassFor(kind: string): DecisionClass {
+  return OPTIONAL_KINDS.has(kind) ? "optional" : "mandatory";
+}
+
+/** The clock class's duration in seconds. */
+export function decisionSeconds(kind: string): number {
+  return DECISION_CLOCKS[decisionClassFor(kind)];
+}
+
+export const DEFAULT_YIELD_SECONDS = DECISION_CLOCKS.mandatory;
+export const DEFAULT_OPTIONAL_SECONDS = DECISION_CLOCKS.optional;
 export const DEFAULT_ABANDON_SECONDS = 60;
 export const DEFAULT_EMPTY_ROOM_SECONDS = 600;
 
 export interface DeadlinePolicyOptions {
   yieldSeconds?: number | undefined;
+  optionalSeconds?: number | undefined;
   abandonSeconds?: number | undefined;
   emptyRoomSeconds?: number | undefined;
   timers?: Timers | undefined;
@@ -61,40 +84,47 @@ export interface DeadlinePolicyOptions {
 }
 
 interface RoomTimers {
-  yield: { handle: TimeoutHandle; promptId: string } | null;
+  decisions: Map<string, TimeoutHandle>;
   abandon: Map<number, { handle: TimeoutHandle; token: string }>;
   empty: TimeoutHandle | null;
 }
 
 /**
- * Stamps `room.promptDeadline` when a Prompt appears, fires a default Stay at
- * the deadline, and runs the Abandon and empty-Room clocks. Every fired event
- * is handed to the Hub, which applies it once and broadcasts once.
+ * Stamps `room.decisionDeadlines` when a Decision appears, fires a default Stay
+ * at each deadline, and runs the Abandon and empty-Room clocks. Every fired
+ * event is handed to the Hub, which applies it once and broadcasts once.
  */
 export function createDeadlinePolicy(
   host: PolicyHost,
   options: DeadlinePolicyOptions = {},
 ): RoomPolicy {
-  const yieldMs = (options.yieldSeconds ?? DEFAULT_YIELD_SECONDS) * 1000;
+  const mandatorySeconds = options.yieldSeconds ?? DEFAULT_YIELD_SECONDS;
+  const optionalSeconds = options.optionalSeconds ?? DEFAULT_OPTIONAL_SECONDS;
   const abandonMs = (options.abandonSeconds ?? DEFAULT_ABANDON_SECONDS) * 1000;
   const emptyMs = (options.emptyRoomSeconds ?? DEFAULT_EMPTY_ROOM_SECONDS) * 1000;
   const timers = options.timers ?? nodeTimers;
   const now = options.now ?? (() => Date.now());
   const states = new WeakMap<Room, RoomTimers>();
 
+  /** Yield stays mandatory; v2.1's optional class keeps its own 15 s clock. */
+  function secondsFor(kind: string): number {
+    return decisionClassFor(kind) === "optional" ? optionalSeconds : mandatorySeconds;
+  }
+
   function stateFor(room: Room): RoomTimers {
     let state = states.get(room);
     if (state === undefined) {
-      state = { yield: null, abandon: new Map(), empty: null };
+      state = { decisions: new Map(), abandon: new Map(), empty: null };
       states.set(room, state);
     }
     return state;
   }
 
-  function clearYield(state: RoomTimers): void {
-    if (state.yield !== null) {
-      timers.clearTimeout(state.yield.handle);
-      state.yield = null;
+  function clearDecision(state: RoomTimers, decisionId: string): void {
+    const handle = state.decisions.get(decisionId);
+    if (handle !== undefined) {
+      timers.clearTimeout(handle);
+      state.decisions.delete(decisionId);
     }
   }
 
@@ -114,7 +144,9 @@ export function createDeadlinePolicy(
   }
 
   function clearAll(state: RoomTimers): void {
-    clearYield(state);
+    for (const decisionId of [...state.decisions.keys()]) {
+      clearDecision(state, decisionId);
+    }
     for (const seat of [...state.abandon.keys()]) {
       clearAbandon(state, seat);
     }
@@ -124,22 +156,41 @@ export function createDeadlinePolicy(
   return {
     reconcile(room: Room, at: number): void {
       const state = stateFor(room);
-      const prompt = room.game?.prompt ?? null;
+      const decisions = [...(room.game?.decisions ?? []), ...(room.game?.pendingDecisions ?? [])];
+      const pending = new Set(decisions.map((decision) => decision.id));
 
-      if (prompt === null) {
-        clearYield(state);
-        room.promptDeadline = null;
-      } else if (state.yield === null || state.yield.promptId !== prompt.id) {
-        clearYield(state);
-        room.promptDeadline = new Date(at + yieldMs).toISOString();
-        const promptId = prompt.id;
+      // An answered or dropped Decision releases its timer and deadline.
+      for (const decisionId of [...state.decisions.keys()]) {
+        if (!pending.has(decisionId)) {
+          clearDecision(state, decisionId);
+        }
+      }
+      for (const decisionId of [...room.decisionDeadlines.keys()]) {
+        if (!pending.has(decisionId)) {
+          room.decisionDeadlines.delete(decisionId);
+        }
+      }
+
+      for (const decision of decisions) {
+        const inFlight = state.decisions.get(decision.id);
+        if (inFlight !== undefined) {
+          if (!room.decisionDeadlines.has(decision.id)) {
+            room.decisionDeadlines.set(
+              decision.id,
+              new Date(at + secondsFor(decision.kind) * 1000).toISOString(),
+            );
+          }
+          continue;
+        }
+
+        const ms = secondsFor(decision.kind) * 1000;
+        room.decisionDeadlines.set(decision.id, new Date(at + ms).toISOString());
+        const decisionId = decision.id;
         const handle = timers.setTimeout(() => {
-          state.yield = null;
-          host.onPolicyEvent(room, { type: "yieldTimeout", promptId }, now());
-        }, yieldMs);
-        state.yield = { handle, promptId };
-      } else if (room.promptDeadline === null) {
-        room.promptDeadline = new Date(at + yieldMs).toISOString();
+          state.decisions.delete(decisionId);
+          host.onPolicyEvent(room, { type: "decisionTimeout", decisionId }, now());
+        }, ms);
+        state.decisions.set(decisionId, handle);
       }
 
       // A reconnect, kick, or Seat reuse invalidates an Abandon in flight.

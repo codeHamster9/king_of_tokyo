@@ -3,6 +3,8 @@
 Status: **frozen** 2026-12-06. Implementation tracked in the Linear project
 **King of Tokyo — v2** (`P-IDA-3`), milestones `v2.0` and `v2.1`.
 v1 remains the shipped baseline on `v1-online`; v2 is a separate effort.
+The v1 screen/control spec stays in `docs/v1-screens.md`; the six-Seat v2 spec
+(decision queue, Bay, peeks, tokens, activated cards) is `docs/v2-screens.md`.
 
 ## Goal
 
@@ -92,6 +94,7 @@ that adopts v2. No runtime dual-version support ships.
 - **ADR-0023** — decisions are generic, concurrent, and pause resolution; extends ADR-0012 and keeps ADR-0019's `you`-only personalization.
 - **ADR-0024** — trigger effects are typed data; supersedes ADR-0017.
 - **ADR-0025** — documented readings for ambiguous base rules.
+- **ADR-0026** — trigger order, pauses, tokens, and extra turns.
 
 No open design questions.
 

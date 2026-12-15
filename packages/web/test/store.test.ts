@@ -13,13 +13,13 @@ function snapshot(version: number): Snapshot {
   return {
     version,
     serverTime: "2026-01-01T00:00:00.000Z",
-    contentPack: "base-v1",
+    contentPack: "base-v2",
     room: {
       code: "ABC123",
       phase: "lobby",
       hostSeat: 0,
       gameNumber: 0,
-      seats: [0, 1, 2, 3].map((seat) => ({
+      seats: [0, 1, 2, 3, 4, 5].map((seat) => ({
         seat,
         occupied: seat === 0,
         monsterId: seat === 0 ? "alienoid" : null,
@@ -29,7 +29,13 @@ function snapshot(version: number): Snapshot {
       lastResult: null,
     },
     game: null,
-    you: { seat: 0, isHost: true, isYourTurn: false, canAnswerPrompt: false },
+    you: {
+      seat: 0,
+      isHost: true,
+      isYourTurn: false,
+      canAnswerDecision: false,
+      private: { peekedCardIds: [] },
+    },
   };
 }
 

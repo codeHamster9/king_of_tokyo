@@ -304,6 +304,143 @@ h2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 1rem;
+  grid-area: boards;
+}
+
+/* Six-Seat layout: the own board is anchored, Tokyo sits beside it, and the
+   other Monsters fill a responsive grid below. */
+.table-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-areas:
+    "tokyo own"
+    "boards boards";
+  align-items: start;
+  gap: 1rem;
+}
+
+.own-board {
+  grid-area: own;
+  position: sticky;
+  top: 0.75rem;
+}
+
+.activations {
+  margin-top: 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.activation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+}
+
+.activation:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.activation label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.tokyo {
+  grid-area: tokyo;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+}
+
+@media (max-width: 780px) {
+  .table-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "own"
+      "tokyo"
+      "boards";
+  }
+
+  .own-board {
+    position: static;
+  }
+}
+
+.tokyo-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.tokyo-slot {
+  flex: 1 1 12rem;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.tokyo-slot.is-empty {
+  border-style: dashed;
+}
+
+.tokyo-slot h3 {
+  font-size: 0.95rem;
+  color: var(--accent-strong);
+}
+
+.tokyo-slot p {
+  font-size: 0.92rem;
+}
+
+.tokyo-slot .empty,
+.board .empty {
+  color: var(--muted);
+}
+
+.board.is-you {
+  border-color: var(--accent);
+}
+
+.board.is-eliminated {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+.board.is-eliminated img {
+  filter: grayscale(1);
+}
+
+.decision-badge {
+  background: var(--danger);
+  color: #fff;
+}
+
+.decision-clock,
+.decision-note,
+.decision-queue {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.decision-queue {
+  color: var(--accent-strong);
 }
 
 .board.is-acting {
@@ -391,6 +528,114 @@ h2 {
   background: var(--accent);
   color: #1a1300;
   font-weight: 700;
+}
+
+.decision-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.decision-option {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+}
+
+.decision-option.is-selected,
+.decision-option[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: rgba(240, 180, 40, 0.12);
+}
+
+.decision-option[aria-pressed="true"]::before {
+  content: "✓ ";
+}
+
+.decision-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.decision-faces button[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: rgba(240, 180, 40, 0.12);
+}
+
+.peek {
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  background: #14242b;
+  border: 1px dashed #3f8fa0;
+}
+
+.peek h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.peek ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.board .tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  padding-left: 0;
+}
+
+.tokens li {
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: #3a2b0d;
+  color: var(--accent-strong);
+}
+
+.tokens li[data-token="poison"] {
+  background: #253a16;
+  color: #9ed36a;
+}
+
+.tokens li[data-token="shrink"] {
+  background: #2a1f3a;
+  color: #c9a4f2;
+}
+
+.tokens li[data-token="smoke"] {
+  background: #2b2f33;
+  color: #c2ccd3;
+}
+
+.mimic {
+  color: #c9a4f2;
+}
+
+.shield,
+.extra-turn {
+  background: #2a1f3a;
+  color: #c9a4f2;
+}
+
+.extra-turn {
+  background: #1f3a2f;
+  color: #8fe3b0;
+}
+
+.dice-penalty {
+  color: #c9a4f2;
 }
 
 .winner {
